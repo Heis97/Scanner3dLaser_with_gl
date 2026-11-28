@@ -746,6 +746,74 @@ namespace opengl3
             }
         }
 
+        /// <summary>
+        /// Скорость реакции робота в режиме servo: доля от максимальной скорости суставов (0.01..1).
+        /// Действует сразу, в том числе во время движения; робот плавно разгоняется или тормозит до новой скорости.
+        /// </summary>
+        public void send_servo_speed(double speed)
+        {
+            speed = Math.Min(Math.Max(speed, 0.01), 1.0);
+            // InvariantCulture: десятичная точка, иначе Python не прочитает "0,3"
+            send_navig_robot(" speed " + speed.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "\n");
+        }
+
+        /// <summary>последняя поза, присланная роботом (углы суставов, градусы); null - ещё ничего не пришло</summary>
+        public double[] get_actual_pose_deg()
+        {
+            string frame;
+            lock (_lock) { frame = _latestFrame; }
+            if (frame == null) return null;
+            var s = str_pose_one(frame);
+            if (s == null) return null;
+            var parts = s.Split(',');
+            if (parts.Length < 6) return null;
+            var q = new double[6];
+            for (int i = 0; i < 6; i++)
+            {
+                if (!double.TryParse(parts[i].Trim(), System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out q[i])) return null;
+            }
+            return q;
+        }
+
+        /// <summary>плавное ведение фланца по прямой (см. CartesianServo)</summary>
+        public CartesianServo cart_servo;
+
+        /// <summary>
+        /// Запуск плавного ведения фланца по прямой из текущего положения робота.
+        /// Робот перед этим должен быть в режиме servo (команда "ddd").
+        /// robot_joint_speed - скорость ограничителя суставов на стороне робота: высокая, чтобы он только сглаживал
+        /// шаги между позами, а скорость движения задавал CartesianServo.
+        /// </summary>
+        public bool start_cart_servo(double robot_joint_speed = 1.0)
+        {
+            if (cart_servo == null) cart_servo = new CartesianServo(this);
+            var q = get_actual_pose_deg();
+            if (q == null)
+            {
+                Console.WriteLine("start_cart_servo: от робота ещё не пришла текущая поза");
+                return false;
+            }
+            send_servo_speed(robot_joint_speed);
+            return cart_servo.Start(q);
+        }
+
+        public void stop_cart_servo()
+        {
+            cart_servo?.Stop();
+        }
+
+        /// <summary>новая цель для фланца (мм, углы как в RobotFrame для RC5); робот поедет к ней по прямой</summary>
+        public void cart_servo_target(PositionRob target)
+        {
+            if (cart_servo == null || !cart_servo.IsRunning)
+            {
+                Console.WriteLine("cart_servo_target: ведение не запущено (start_cart_servo)");
+                return;
+            }
+            cart_servo.SetTarget(target);
+        }
+
         public string[] gen_poses_for_cal(double[] qs, Matrix<double> marker_frame, Matrix<double> prop_M_flange_in_marker)
         {
             var posrob = new RobotFrame(new Pose(qs, false), robotType);
