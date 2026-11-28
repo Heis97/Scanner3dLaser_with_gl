@@ -754,6 +754,8 @@ namespace opengl3
             this.tabPage_navig_process = new System.Windows.Forms.TabPage();
             this.tabControl_navig_process_tab = new System.Windows.Forms.TabControl();
             this.tabPage_robot_calibr = new System.Windows.Forms.TabPage();
+            this.textBox_navig_robot_servo_speed = new System.Windows.Forms.TextBox();
+            this.button_robot_navig_servo_speed_set = new System.Windows.Forms.Button();
             this.button_navig_robot_move_disable = new System.Windows.Forms.Button();
             this.button_navig_robot_move_en = new System.Windows.Forms.Button();
             this.label54 = new System.Windows.Forms.Label();
@@ -8882,6 +8884,8 @@ namespace opengl3
             // 
             // tabPage_robot_calibr
             // 
+            this.tabPage_robot_calibr.Controls.Add(this.textBox_navig_robot_servo_speed);
+            this.tabPage_robot_calibr.Controls.Add(this.button_robot_navig_servo_speed_set);
             this.tabPage_robot_calibr.Controls.Add(this.button_navig_robot_move_disable);
             this.tabPage_robot_calibr.Controls.Add(this.button_navig_robot_move_en);
             this.tabPage_robot_calibr.Controls.Add(this.label54);
@@ -8917,6 +8921,25 @@ namespace opengl3
             this.tabPage_robot_calibr.TabIndex = 0;
             this.tabPage_robot_calibr.Text = "Калибровка робота";
             this.tabPage_robot_calibr.UseVisualStyleBackColor = true;
+            // 
+            // textBox_navig_robot_servo_speed
+            // 
+            this.textBox_navig_robot_servo_speed.Location = new System.Drawing.Point(368, 23);
+            this.textBox_navig_robot_servo_speed.Name = "textBox_navig_robot_servo_speed";
+            this.textBox_navig_robot_servo_speed.Size = new System.Drawing.Size(79, 22);
+            this.textBox_navig_robot_servo_speed.TabIndex = 169;
+            this.textBox_navig_robot_servo_speed.Text = "0.3";
+            // 
+            // button_robot_navig_servo_speed_set
+            // 
+            this.button_robot_navig_servo_speed_set.Font = new System.Drawing.Font("Microsoft Sans Serif", 12F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(204)));
+            this.button_robot_navig_servo_speed_set.Location = new System.Drawing.Point(453, 6);
+            this.button_robot_navig_servo_speed_set.Name = "button_robot_navig_servo_speed_set";
+            this.button_robot_navig_servo_speed_set.Size = new System.Drawing.Size(152, 54);
+            this.button_robot_navig_servo_speed_set.TabIndex = 168;
+            this.button_robot_navig_servo_speed_set.Text = "Скорость серво";
+            this.button_robot_navig_servo_speed_set.UseVisualStyleBackColor = true;
+            this.button_robot_navig_servo_speed_set.Click += new System.EventHandler(this.button_robot_navig_servo_speed_set_Click);
             // 
             // button_navig_robot_move_disable
             // 
@@ -10176,6 +10199,8 @@ namespace opengl3
         private System.Windows.Forms.Button button_navig_robot_move_disable;
         private System.Windows.Forms.Button button_navig_robot_move_en;
         private System.Windows.Forms.TabPage tabPage_virt_navig;
+        private System.Windows.Forms.TextBox textBox_navig_robot_servo_speed;
+        private System.Windows.Forms.Button button_robot_navig_servo_speed_set;
     }
 }
 

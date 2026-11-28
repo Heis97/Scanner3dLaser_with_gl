@@ -11805,11 +11805,13 @@ namespace opengl3
 
         private void button_set_prop_robot_pos_Click(object sender, EventArgs e)
         {
-            var qs = NavigRobotClient.parse_pose(textBox_navig_robot_send_pos_virt.Text);
+            /*var qs = NavigRobotClient.parse_pose(textBox_navig_robot_send_pos_virt.Text);
             if (qs == null) return;
             navig_system.robot.pose_dest = qs;
             navig_system.robot.move = true;
-            //navig_system.robot.send_navig_robot(" pose " + textBox_navig_robot_send_pos_virt.Text);
+            navig_system.robot.send_navig_robot(" pose " + textBox_navig_robot_send_pos_virt.Text);*/
+
+            navig_system.robot.send_navig_robot(" pose " + textBox_navig_robot_send_pos_virt.Text);
 
         }
         int index_rob_marker = 2;
@@ -11919,6 +11921,20 @@ namespace opengl3
         private void button_navig_robot_move_disable_Click(object sender, EventArgs e)
         {
             navig_system.robot.move = true;
+        }
+
+        private void button_robot_navig_servo_speed_set_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                var speed = Convert.ToDouble(this.textBox_navig_robot_servo_speed.Text);
+                navig_system.robot.send_servo_speed(speed);
+            }
+            catch
+            {
+
+            }
+           
         }
     }
 }

@@ -2623,9 +2623,9 @@ namespace opengl3
 
         public int number_registr_point_current = 0;
         public int current_registration_instrument = 2;
-        public int current_model_instrument = 1;
+        public int current_model_instrument = 0;
         public bool registration_done = false;
-        public int model_instrument = 1;
+        public int model_instrument = 2;
         public bool writing_registr_pos = false;
         public NavigSys navigation_processing_get_scene(Point3d_GL[][] ps,bool real_time = true)
         {
