@@ -848,13 +848,14 @@ namespace opengl3
             return poses_str;
         }
 
-        public void get_prop_pos(double[] qs, Matrix<double> marker_frame)
+        public void get_prop_pos(double[] qs, Matrix<double> marker_frame, Matrix<double> M_flange_in_marker= null)
         {
             var posrob = new RobotFrame(new Pose(qs, false), robotType);
             cur_turn = RobotFrame.get_current_turn(qs, robotType, false);
-            var prop_M_flange_in_marker = new RobotFrame(55, 55, -30, 0.0, 0.0, 1.57).getMatrix();
-            var prop_M_base_in_world = NavigSys.set_prop_pos_robot(marker_frame, posrob.getMatrix(), prop_M_flange_in_marker);
-            M_base_in_world = prop_M_base_in_world;
+            
+            if(M_flange_in_marker==null) M_flange_in_marker = new RobotFrame(55, 55, -30, 0.0, 0.0, 1.57).getMatrix();
+            var _M_base_in_world = NavigSys.set_prop_pos_robot(marker_frame, posrob.getMatrix(), M_flange_in_marker);
+            M_base_in_world = _M_base_in_world;
 
         }
         public static double[] parse_pose(string pose_str)
@@ -2905,7 +2906,7 @@ namespace opengl3
         }
 
 
-        public void handeye_calibr_navig_frames(Matrix<double>[] frames, string[] poses)//, Matrix<double> prop_M_flange_in_marker)
+        public Matrix<double> handeye_calibr_navig_frames(Matrix<double>[] frames, string[] poses)//, Matrix<double> prop_M_flange_in_marker)
         {
             Matrix<double>[] real_Ms_marker_in_world = new Matrix<double>[frames.Length];
             Matrix<double>[] prop_Ms_flange_in_base = new Matrix<double>[frames.Length];
@@ -2915,7 +2916,7 @@ namespace opengl3
             {
                 real_Ms_marker_in_world[i] = frames[i].Clone();
                 var qs = NavigRobotClient.parse_pose(poses[i]);
-                if (qs == null) { Console.WriteLine("pose parse error: " + poses[i]); return; }
+                if (qs == null) { Console.WriteLine("pose parse error: " + poses[i]); return null; }
                 prop_Ms_flange_in_base[i] = new RobotFrame(new Pose(qs, false), robot.robotType).getMatrix();
 
                 var delt_cam_matr = UtilOpenCV.inv(prev_cam_matr) * real_Ms_marker_in_world[i];
@@ -2929,7 +2930,7 @@ namespace opengl3
             }
 
 
-            handeye_calibr(real_Ms_marker_in_world, prop_Ms_flange_in_base);
+            return handeye_calibr(real_Ms_marker_in_world, prop_Ms_flange_in_base);
         }
 
         static public double dist_matrixes(Matrix<double> m1, Matrix<double> m2)
@@ -2945,7 +2946,7 @@ namespace opengl3
 
             return Math.Round((p1).magnitude(), 3);
         }
-        public void handeye_calibr( Matrix<double>[] real_Ms_marker_in_world, Matrix<double>[] prop_Ms_flange_in_base)
+        public Matrix<double> handeye_calibr( Matrix<double>[] real_Ms_marker_in_world, Matrix<double>[] prop_Ms_flange_in_base)
         {
 
             var prop_Ms_base_in_flange = new Matrix<double>[real_Ms_marker_in_world.Length];
@@ -2956,7 +2957,9 @@ namespace opengl3
 
             var real_M_flange_in_marker = StereoCamera.calibrate_stereo_rob_handeye_navig(prop_Ms_base_in_flange, real_Ms_marker_in_world, null);
             prin.t("fr_marker_in_flange_inv");
-           // prin.t(new RobotFrame(real_M_flange_in_marker).ToString());
+
+            return real_M_flange_in_marker;
+            // prin.t(new RobotFrame(real_M_flange_in_marker).ToString());
         }
         static public Matrix<double>[] gen_frames(Matrix<double> start_frame, double xyz_delt, double abc_delt,int count_one_axis = 5)
         {

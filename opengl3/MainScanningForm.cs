@@ -11732,7 +11732,11 @@ namespace opengl3
                 ms.Add((Matrix<double>)(Settings_loader.load_data(file)[0]));
                 poses.Add(Path.GetFileNameWithoutExtension(file));
             }
-            navig_system.handeye_calibr_navig_frames(ms.ToArray(),poses.ToArray());
+            var M_flange_in_marker = navig_system.handeye_calibr_navig_frames(ms.ToArray(),poses.ToArray());
+
+            var qs_str = textBox_navig_robot_send_pos.Text;
+            var qs = NavigRobotClient.parse_pose(qs_str);
+            navig_system.robot.get_prop_pos(qs, navig_system.tools[navig_system.current_registration_instrument].matrix_frame , M_flange_in_marker);
         }
 
         private void but_navig_robot_photo_Click(object sender, EventArgs e)
