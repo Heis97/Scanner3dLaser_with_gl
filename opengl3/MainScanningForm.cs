@@ -11118,36 +11118,36 @@ namespace opengl3
           
             var navig_tool1 = new NavigTool(NavigMarker.get_marker_p1v2(11), NavigTool.ToolType.tp1_v1, "tool_marker", @"models\nav\tool1.stl",
                 new Matrix<double>(new double[,] {
-                {1,0,0,55 },
-                {0,1,0,55 },
-                {0,0,1,-14},
-                {0,0,0,1  }}), @"models\nav\marker1.stl"
+                {1,0,0,0 },
+                {0,1,0,0 },
+                {0,0,1,0},
+                {0,0,0,1  }}), @"models\nav\marker6c.stl"
                 );
             //new int[] {  6, 5, 4, 3 }
             var navig_tool2 = new NavigTool(NavigMarker.get_marker_p1v2(6), NavigTool.ToolType.tp1_v1, "ct_marker", null,
                 new Matrix<double>(new double[,] {
-                {1,0,0,55 },
-                {0,1,0,55 },
-                {0,0,1,-14 },
-                {0,0,0,1 }}), @"models\nav\calibr_model_navig_v2.stl"
+                {1,0,0,0 },
+                {0,1,0,0 },
+                {0,0,1,0 },
+                {0,0,0,1 }}), @"models\nav\marker6c.stl"
                 );
 
-            var navig_tool3 = new NavigTool(NavigMarker.get_marker_p1v2(4), NavigTool.ToolType.tp1_v1, "robot_marker", @"models\nav\tool1.stl",
+            /*var navig_tool3 = new NavigTool(NavigMarker.get_marker_p1v2(4), NavigTool.ToolType.tp1_v1, "robot_marker", @"models\nav\tool1.stl",
                 new Matrix<double>(new double[,] {
                 {1,0,0,55 },
                 {0,1,0,55 },
                 {0,0,1,-14},
                 {0,0,0,1  }}), @"models\nav\marker1.stl"
-                );
+                );*/
 
             var tools = new List<NavigTool>();
 
             navig_tool1.ext_ind = 1;
-            navig_tool3.ext_ind = 2;
+            navig_tool2.ext_ind = 2;
 
             tools.Add(navig_tool1);
             tools.Add(navig_tool2);
-            tools.Add(navig_tool3);
+           // tools.Add(navig_tool3);
             navig_system = new NavigSys();
             navig_system.tools = tools.ToArray();
             navig_system.robot = new NavigRobotClient();
@@ -11733,7 +11733,7 @@ namespace opengl3
             navig_system.robot.send_navig_robot(" pose " + textBox_navig_robot_send_pos_virt.Text);
 
         }
-        int index_rob_marker = 2;
+        int index_rob_marker = 1;
         private void button_robot_navig_gen_poses_Click(object sender, EventArgs e)
         {
             //-----------------------gen for cal--------------------------

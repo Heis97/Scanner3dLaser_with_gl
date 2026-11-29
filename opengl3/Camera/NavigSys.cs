@@ -506,7 +506,7 @@ namespace opengl3
             }
         }
     }
-    public class NavigRobotClient : TcpClientWrapper
+    public class NavigRobotClient: TcpClientWrapper
     {
 
         public string _latestFrame;
@@ -634,7 +634,7 @@ namespace opengl3
 
             }
 
-            //var tool_name1 = graphic.add_buff_gl(new Model3d("models\\rc5\\t2b.stl", false, 1), color_end, PrimitiveType.Triangles, "t2");
+            //var tool_name1 = graphic.add_buff_gl(new Model3d("models\\rc5\\test_tool.stl", false, 1), color_end, PrimitiveType.Triangles, "t2");
            // models_name.Add(tool_name1);
             var L21 = 156;
             var L31 = -148;
@@ -726,6 +726,8 @@ namespace opengl3
                 }
 
             }
+
+
         }
 
         public async void send_navig_robot(string text)
@@ -2624,10 +2626,10 @@ namespace opengl3
 
 
         public int number_registr_point_current = 0;
-        public int current_registration_instrument = 2;
+        public int current_registration_instrument = 1;
         public int current_model_instrument = 0;
         public bool registration_done = false;
-        public int model_instrument = 2;
+        public int model_instrument = 1;
         public bool writing_registr_pos = false;
         public NavigSys navigation_processing_get_scene(Point3d_GL[][] ps,bool real_time = true)
         {
