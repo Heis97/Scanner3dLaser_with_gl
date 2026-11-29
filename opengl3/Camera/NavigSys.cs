@@ -858,6 +858,7 @@ namespace opengl3
             M_base_in_world = _M_base_in_world;
 
         }
+
         public static double[] parse_pose(string pose_str)
         {
 
@@ -2946,7 +2947,7 @@ namespace opengl3
 
             return Math.Round((p1).magnitude(), 3);
         }
-        public Matrix<double> handeye_calibr( Matrix<double>[] real_Ms_marker_in_world, Matrix<double>[] prop_Ms_flange_in_base)
+        public  Matrix<double>[] handeye_calibr( Matrix<double>[] real_Ms_marker_in_world, Matrix<double>[] prop_Ms_flange_in_base)
         {
 
             var prop_Ms_base_in_flange = new Matrix<double>[real_Ms_marker_in_world.Length];
@@ -2958,7 +2959,7 @@ namespace opengl3
             var real_M_flange_in_marker = StereoCamera.calibrate_stereo_rob_handeye_navig(prop_Ms_base_in_flange, real_Ms_marker_in_world, null);
             prin.t("fr_marker_in_flange_inv");
 
-            return real_M_flange_in_marker;
+            return  real_M_flange_in_marker;
             // prin.t(new RobotFrame(real_M_flange_in_marker).ToString());
         }
         static public Matrix<double>[] gen_frames(Matrix<double> start_frame, double xyz_delt, double abc_delt,int count_one_axis = 5)

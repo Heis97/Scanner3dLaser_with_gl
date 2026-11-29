@@ -11734,6 +11734,8 @@ namespace opengl3
             }
             var M_flange_in_marker = navig_system.handeye_calibr_navig_frames(ms.ToArray(),poses.ToArray());
 
+
+
             var qs_str = textBox_navig_robot_send_pos.Text;
             var qs = NavigRobotClient.parse_pose(qs_str);
             navig_system.robot.get_prop_pos(qs, navig_system.tools[navig_system.current_registration_instrument].matrix_frame , M_flange_in_marker);

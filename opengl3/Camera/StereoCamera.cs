@@ -329,7 +329,7 @@ namespace opengl3
             return ms_check;
         }
 
-        static public Matrix<double> calibrate_stereo_rob_handeye_navig(Matrix<double>[] matrixes_cam, Matrix<double>[] matrixes_flange, Matrix<double> ref_matrix = null)
+        static public Matrix<double>[] calibrate_stereo_rob_handeye_navig(Matrix<double>[] matrixes_cam, Matrix<double>[] matrixes_flange, Matrix<double> ref_matrix = null)
         {
 
             var p_rob = new List<Point3d_GL>();
@@ -408,7 +408,7 @@ namespace opengl3
                 Console.WriteLine(new RobotFrame(err).ToString());
                 Console.WriteLine("err: " + Math.Round(dist, 3) + " mm, " + Math.Round(ang * 180 / Math.PI, 3) + " deg");
             }
-            return Bfs_med;
+            return new Matrix<double>[] { Bfs_med };
         }
 
 
