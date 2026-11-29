@@ -126,7 +126,7 @@ namespace opengl3
         public static void save_file(string path, object[] data)
         {
             string directoryPath = Path.GetDirectoryName(path);
-            Directory.CreateDirectory(directoryPath);
+            if(directoryPath.Length>0) Directory.CreateDirectory(directoryPath);
             using (StreamWriter sw = new StreamWriter(path, false, Encoding.UTF8))
             {
                 foreach(var d in data)
