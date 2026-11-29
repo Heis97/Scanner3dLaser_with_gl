@@ -161,6 +161,7 @@
     <Compile Include="Geometry\Flat_4P.cs" />
     <Compile Include="Geometry\Line3d_GL.cs" />
     <Compile Include="Graphic\DicomProcess.cs" />
+    <Compile Include="Graphic\StlToDicom.cs" />
     <Compile Include="Graphic\GenVoxeModel.cs" />
     <Compile Include="Graphic\LightSourceGL.cs" />
     <Compile Include="PathPlanning\PathPlanner.cs" />
