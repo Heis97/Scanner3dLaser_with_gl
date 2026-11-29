@@ -408,7 +408,16 @@ namespace opengl3
                 Console.WriteLine(new RobotFrame(err).ToString());
                 Console.WriteLine("err: " + Math.Round(dist, 3) + " mm, " + Math.Round(ang * 180 / Math.PI, 3) + " deg");
             }
-            return new Matrix<double>[] { Bfs_med };
+
+            // совместное уточнение по всем позам: база робота в системе камер и маркер на фланце
+            // (ms_rob - маркер в системе камер, ms_cam - база во фланце)
+            var Ms_flange_in_base = new Matrix<double>[ms_cam.Count];
+            for (int i = 0; i < ms_cam.Count; i++) Ms_flange_in_base[i] = UtilOpenCV.inv(ms_cam[i]);
+            var refined = HandEyeRefine.Refine(ms_rob.ToArray(), Ms_flange_in_base, Bfs_med);
+            if (refined == null) return new Matrix<double>[] { Bfs_med };
+
+            // [0] - фланец в системе маркера (уточнённый), [1] - база робота в системе камер, [2] - результат Park
+            return new Matrix<double>[] { refined.flange_in_marker, refined.base_in_world, Bfs_med };
         }
 
 

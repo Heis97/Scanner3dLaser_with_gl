@@ -11722,6 +11722,19 @@ namespace opengl3
 
 
         string path_flange_robot_navig = "navig_fl_cal_1311";
+        /// <summary>результат hand-eye: [0] фланец в системе маркера, [1] база робота в системе камер</summary>
+        string handeye_navig_file = "handeye_navig.txt";
+
+        /// <summary>загрузить сохранённую калибровку hand-eye (база робота в системе камер); false - файла нет</summary>
+        bool load_handeye_navig()
+        {
+            if (!File.Exists(handeye_navig_file)) return false;
+            var d = Settings_loader.load_data(handeye_navig_file);
+            if (d.Length < 2 || !(d[1] is Matrix<double>)) return false;
+            navig_system.robot.M_base_in_world = (Matrix<double>)d[1];
+            Console.WriteLine("handeye: загружено из " + handeye_navig_file);
+            return true;
+        }
         private void but_robot_flange_frame_calibr_Click(object sender, EventArgs e)
         {
             var files = Directory.GetFiles(path_flange_robot_navig);
@@ -11732,13 +11745,21 @@ namespace opengl3
                 ms.Add((Matrix<double>)(Settings_loader.load_data(file)[0]));
                 poses.Add(Path.GetFileNameWithoutExtension(file));
             }
-            var M_flange_in_marker = navig_system.handeye_calibr_navig_frames(ms.ToArray(),poses.ToArray());
+            var res = navig_system.handeye_calibr_navig_frames(ms.ToArray(),poses.ToArray());
+            if (res == null || res.Length < 2)
+            {
+                Console.WriteLine("handeye: калибровка не выполнена");
+                return;
+            }
+            var M_flange_in_marker = res[0];
 
+            // база робота в системе камер - по всем позам калибровки, а не по одному текущему кадру
+            navig_system.robot.M_base_in_world = res[1];
+            Settings_loader.save_file(handeye_navig_file, new object[] { res[0], res[1] });
+            Console.WriteLine("handeye: сохранено в " + handeye_navig_file);
 
-
-            var qs_str = textBox_navig_robot_send_pos.Text;
-            var qs = NavigRobotClient.parse_pose(qs_str);
-            navig_system.robot.get_prop_pos(qs, navig_system.tools[navig_system.current_registration_instrument].matrix_frame , M_flange_in_marker);
+            var qs = NavigRobotClient.parse_pose(textBox_navig_robot_send_pos.Text);
+            if (qs != null) navig_system.robot.cur_turn = RobotFrame.get_current_turn(qs, navig_system.robot.robotType, false);
         }
 
         private void but_navig_robot_photo_Click(object sender, EventArgs e)

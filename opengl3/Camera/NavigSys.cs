@@ -2907,7 +2907,8 @@ namespace opengl3
         }
 
 
-        public Matrix<double> handeye_calibr_navig_frames(Matrix<double>[] frames, string[] poses)//, Matrix<double> prop_M_flange_in_marker)
+        /// <returns>[0] - фланец в системе маркера, [1] - база робота в системе камер, [2] - результат Park; null при ошибке</returns>
+        public Matrix<double>[] handeye_calibr_navig_frames(Matrix<double>[] frames, string[] poses)//, Matrix<double> prop_M_flange_in_marker)
         {
             Matrix<double>[] real_Ms_marker_in_world = new Matrix<double>[frames.Length];
             Matrix<double>[] prop_Ms_flange_in_base = new Matrix<double>[frames.Length];
