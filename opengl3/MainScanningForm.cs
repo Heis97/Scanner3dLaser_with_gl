@@ -11087,73 +11087,6 @@ namespace opengl3
         //------------------navig-------------------------------------------------
         
 
-        
-        void navigation_processing()
-        {
-            
-            while (true)
-            {
-                if (mat_global[navig_system.cam2_ind] != null && mat_global[navig_system.cam1_ind] != null && !mat_global[navig_system.cam2_ind].IsEmpty && !mat_global[navig_system.cam1_ind].IsEmpty)
-                {
-                    var ps3d = navig_system.navigation_processing_get_points3d(mat_global[navig_system.cam1_ind], mat_global[navig_system.cam2_ind], out Mat mat1, out Mat mat2);    //navyg_sys_info(camera_only)
-                    navig_system.navigation_processing_get_scene(ps3d,true);                         //navyg_sys_info(indecses aruco, tools info(aruco,calibr)),
-                                                                                                //
-                    
-                    //draw 3d objs
-                    navig_system.navigation_processing_draw_points3d(navig_system.tools[0].ps,ref mat1, ref mat2);
-                    imb_main[0].Image = mat1;
-                    imb_main[1].Image = mat2;
-                    //continue;
-                    //GL1.draw_scene---------------------------------------------------------------------------
-                    //update tools
-                   
-
-                    //!GL1.draw_scene--------------------------------------------                                              //tools_models,tools_positins
-
-
-
-                    //scene processing                                                              //tools_positions
-
-                    //gen_current robot_pos, state
-
-                }
-            }
-
-        }
-
-        
-
-        void navigation_processing_3cam()
-        {
-            while (true)
-            {
-                Thread.Sleep(10);
-                var ps3d = navig_system.navigation_processing_get_points3d_3cam(navig_system.points2d_cams[0], navig_system.points2d_cams[1], navig_system.points2d_cams[2]);    //navyg_sys_info(camera_only)
-                navig_system.navigation_processing_get_scene(ps3d,true);                         //navyg_sys_info(indecses aruco, tools info(aruco,calibr)),
-                                                                                            //
-                
-                //draw 3d objs
-                //navig_system.navigation_processing_draw_points3d(navig_system.tools[0].ps, ref mat1, ref mat2);
-
-
-                //continue;
-                //GL1.draw_scene---------------------------------------------------------------------------
-                //update matrs ct_objs
-
-
-                //!GL1.draw_scene--------------------------------------------                                              //tools_models,tools_positins
-
-
-
-                //scene processing                                                              //tools_positions
-
-                //gen_current robot_pos, state
-
-                
-            }
-
-        }
-
         private void timer_navig_processing_Tick(object sender, EventArgs e)
         {
             if (navig_vision?.IsConnected == true)
@@ -11181,48 +11114,7 @@ namespace opengl3
         System.Windows.Forms.Button[] buttons_prop_poses_navig_robot;
         void load_navig_sys_3cam()
         {
-            //--------------------------------------------------------------------------
-            /*var cam1_conf_path = textB_cam1_conf.Text;
-            var cam2_conf_path = textB_cam2_conf.Text;
-            var cam3_conf_path = textB_cam3_conf.Text;
-            var stereo_cal_path = textB_stereo_cal_path.Text;
-            var navig_stereo = loadScanner_v3(cam1_conf_path, cam2_conf_path, cam3_conf_path, stereo_cal_path, null, markSize);
-            //--------------------------------------------------------------------------
-            var navig_tool1 = new NavigTool(NavigMarker.get_marker_p1v2(11), NavigTool.ToolType.tp1_v1, "tool_marker", @"models\nav\tool1.stl",
-                new Matrix<double>(new double[,] {
-                {1,0,0,55 },
-                {0,1,0,55 },
-                {0,0,1,-14},
-                {0,0,0,1  }}), @"models\nav\marker1.stl"
-                );
-            //new int[] {  6, 5, 4, 3 }
-            var navig_tool2 = new NavigTool(NavigMarker.get_marker_p1v2(6), NavigTool.ToolType.tp1_v1, "ct_marker", null,
-                new Matrix<double>(new double[,] {
-                {1,0,0,55 },
-                {0,1,0,55 },
-                {0,0,1,-14 },
-                {0,0,0,1 }}), @"models\nav\calibr_model_navig_v2.stl"
-                );
 
-            var navig_tool3 = new NavigTool(NavigMarker.get_marker_p1v2(4), NavigTool.ToolType.tp1_v1, "robot_marker", @"models\nav\tool1.stl",
-                new Matrix<double>(new double[,] {
-                {1,0,0,55 },
-                {0,1,0,55 },
-                {0,0,1,-14},
-                {0,0,0,1  }}), @"models\nav\marker1.stl"
-                );
-            navig_system = new NavigSys(navig_stereo, 12);
-            var tools = new List<NavigTool>();
-            tools.Add(navig_tool1);
-            tools.Add(navig_tool2);
-            tools.Add(navig_tool3);
-           
-            Console.WriteLine("calibr");
-            navig_system.calibrate_navig_tool("tool1_2906_1a", 2);
-            navig_system.calibrate_navig_tool("tool1_2906_1a", 0);
-            Console.WriteLine("calibr_done");
-            navig_system.tools = tools.ToArray();
-            */
           
             var navig_tool1 = new NavigTool(NavigMarker.get_marker_p1v2(11), NavigTool.ToolType.tp1_v1, "tool_marker", @"models\nav\tool1.stl",
                 new Matrix<double>(new double[,] {
