@@ -426,7 +426,8 @@ namespace opengl3
                       new double[] {16 ,227},
               };
             koef_y = Regression.regression(vals_regr, 2);
-            StlToDicom.Convert("models\\nav\\marker6c.STL", "dicom_series_mask_marker6c");
+            //StlToDicom.Convert("models\\nav\\marker6c.STL", "dicom_series_mask_marker6c");
+           
         }
 
         #region something
@@ -10991,7 +10992,7 @@ namespace opengl3
             var tools = new List<NavigTool>();
 
             navig_tool1.ext_ind = 1;
-            navig_tool2.ext_ind = 2;
+            navig_tool2.ext_ind = 0;   // ct_marker = инструмент 0 в tools_navig.json (его сферы ищутся на КТ)
 
             tools.Add(navig_tool1);
             tools.Add(navig_tool2);
@@ -11277,12 +11278,80 @@ namespace opengl3
                 treeView_navig_targets.SelectedNode = treeView_navig_targets.Nodes[0];
         }
 
+        // ================= маркер на КТ и тестовые цели =================
+        string navig_tools_json = "tools_navig.json";      // копия файла из папки NavigSysVision
+        string navig_targets_json = "navig_targets.json";
+        int navig_ct_marker_ind = 0;                       // Ind инструмента в tools_navig.json
+
+        /// <summary>найти маркер на КТ, зарегистрировать модель к нему и поставить тестовые цели в центры сфер</summary>
+        void navig_ct_marker_registr(bool add_test_targets = true)
+        {
+            if (navig_system?.model == null) { MessageBox.Show("Сначала загрузите КТ"); return; }
+            if (navig_system.model.orig_model == null) navig_system.model.generate_mesh(false);
+            var res = navig_system.registr_model_by_ct_marker(navig_tools_json, navig_ct_marker_ind);
+            if (res.error != null) { MessageBox.Show("Маркер на КТ не найден: " + res.error); return; }
+            if (add_test_targets)
+            {
+                navig_remove_targets_gl();
+                navig_system.add_targets_ct_marker(50, true);
+                for (int i = 0; i < navig_system.targets.Count; i++) navig_system.targets[i].update_model = true;
+                navig_rebuild_targets_tree();
+            }
+            var msg = "Маркер найден: сфер " + res.spheres.Count + ", СКО совмещения " + Math.Round(res.rms_mm, 3) + " мм";
+            Console.WriteLine(msg);
+            MessageBox.Show(msg);
+        }
+
+        void navig_targets_save()
+        {
+            navig_system.save_targets(navig_targets_json);
+        }
+
+        void navig_targets_load()
+        {
+            navig_remove_targets_gl();
+            navig_system.load_targets(navig_targets_json, false);
+            navig_rebuild_targets_tree();
+        }
+
+        /// <summary>убрать из сцены 3d цилиндры текущих целей (перед заменой списка целей)</summary>
+        void navig_remove_targets_gl()
+        {
+            if (navig_system?.targets == null) return;
+            foreach (var t in navig_system.targets)
+                if (t.name != null && !t.create_model) GL1.remove_buff_gl_id(t.name);
+        }
+
+        void navig_rebuild_targets_tree()
+        {
+            treeView_navig_targets.Nodes.Clear();
+            propertyGrid_navig_target.SelectedObject = null;
+            foreach (var t in navig_system.targets)
+            {
+                var node = new TreeNode(t.ToString());
+                node.Tag = t;
+                treeView_navig_targets.Nodes.Add(node);
+            }
+            i_target = navig_system.targets.Count;
+            if (treeView_navig_targets.Nodes.Count > 0)
+            {
+                treeView_navig_targets.SelectedNode = treeView_navig_targets.Nodes[0];
+                propertyGrid_navig_target.SelectedObject = treeView_navig_targets.Nodes[0].Tag;
+            }
+            if (navig_system.model?.ctSliceFull != null)
+                navig_system.model.redraw_navig_slices(navig_system.targets, ref imageBox_navig_axial, ref imageBox_navig_sagital, ref imageBox_navig_coronal);
+        }
+
+        private void button_navig_ct_marker_Click(object sender, EventArgs e) { navig_ct_marker_registr(); }
+        private void button_navig_targets_save_Click(object sender, EventArgs e) { navig_targets_save(); }
+        private void button_navig_targets_load_Click(object sender, EventArgs e) { navig_targets_load(); }
+
         void fast_load_ct()
         {
 
             //ct_info = DicomSorter.LoadAndSortSlices(@"C:\Users\Insitu\Downloads\21_spine_trauma_dicom_free\1_compress_fract_typical_ct\31378\3");
             Console.WriteLine("navig_model");
-            var navig_model = new NavigModel("dicom_series_mask_marker6c");
+            var navig_model = new NavigModel("dicom_series_mask");
             Console.WriteLine("load_done");
             double h_reg_p = 43;
             navig_model.registr_ps = new Point3d_GL[] { new Point3d_GL(9,9, h_reg_p), new Point3d_GL(31, 9, h_reg_p), new Point3d_GL(31, 61, h_reg_p), new Point3d_GL(9, 61, h_reg_p) };

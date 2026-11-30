@@ -2786,6 +2786,162 @@ namespace opengl3
             }
         }
 
+        // ================= регистрация по маркеру, видимому на КТ =================
+        public CtMarkerFinder.Result ct_marker_result;
+
+        /// <summary>
+        /// Находит на КТ сферы инструмента json_ind (из tools_navig.json) и регистрирует модель к нему:
+        /// после этого модель и цели двигаются вместе с маркером.
+        /// Нужно: загруженная КТ и model.generate_mesh(...) (заполняет model.orig_model),
+        /// у инструмента в tools - ext_ind == json_ind.
+        /// </summary>
+        public CtMarkerFinder.Result registr_model_by_ct_marker(string tools_json, int json_ind = 0)
+        {
+            var res = new CtMarkerFinder.Result();
+            if (model == null || model.orig_model == null || model.ctSliceFull == null) { res.error = "нет воксельной модели: загрузите КТ и постройте модель"; return res; }
+            if (tools == null) { res.error = "нет инструментов"; return res; }
+            int ti = -1;
+            for (int i = 0; i < tools.Length; i++) if (tools[i].ext_ind == json_ind) { ti = i; break; }
+            if (ti < 0) { res.error = "нет инструмента с ext_ind = " + json_ind; return res; }
+            if (!System.IO.File.Exists(tools_json)) { res.error = "нет файла " + tools_json; return res; }
+
+            var ref_ps = CtMarkerFinder.LoadToolPoints(tools_json, json_ind);
+            if (ref_ps == null) { res.error = "в " + tools_json + " нет инструмента ind " + json_ind; return res; }
+
+            res = CtMarkerFinder.FindMarker(model.orig_model, model.ctSliceFull.pix_xy, model.M_self, ref_ps);
+            ct_marker_result = res;
+            if (res.error != null) { Console.WriteLine("registr_model_by_ct_marker: " + res.error); return res; }
+
+            // matrix_tcp: модель -> система маркера (matrix_model_to_camera1 = matrix_frame * matrix_tcp)
+            tools[ti].matrix_tcp = UtilOpenCV.inv(res.marker_in_model);
+            current_model_instrument = ti;
+            model_instrument = ti;
+            registration_done = true;
+            update_matrix_model_to_camera1();
+            update_ms_targets();
+            update_ms_model();
+            prin.t("marker_in_model");
+            prin.t(res.marker_in_model);
+            return res;
+        }
+
+        /// <summary>
+        /// Тестовые цели, выровненные по маркеру: по одной в центре каждой сферы, ось цели - вдоль оси Z маркера
+        /// (из центра сферы на расстояние len). Плюс цель в начале системы маркера (точка 0).
+        /// </summary>
+        public List<NavigTarget> add_targets_ct_marker(double len = 50, bool clear = false)
+        {
+            var added = new List<NavigTarget>();
+            var r = ct_marker_result;
+            if (r == null || r.marker_in_model == null) { Console.WriteLine("add_targets_ct_marker: сначала registr_model_by_ct_marker"); return added; }
+            if (targets == null) targets = new List<NavigTarget>();
+            if (clear) targets.Clear();
+
+            var M = r.marker_in_model;
+            var dz = new Point3d_GL(M[0, 2], M[1, 2], M[2, 2]);   // ось Z маркера в системе модели
+            var ang = target_angles_for_dir(dz);
+            var colors = new float[][] {
+                new float[]{1f,0.2f,0.2f}, new float[]{0.2f,1f,0.2f}, new float[]{0.2f,0.4f,1f},
+                new float[]{1f,1f,0.2f}, new float[]{1f,0.2f,1f}, new float[]{0.2f,1f,1f} };
+            for (int k = 0; k < r.order.Length; k++)
+            {
+                var c = r.spheres[r.order[k]].center;
+                var t = new NavigTarget
+                {
+                    Name = "ct_sphere_" + k,
+                    Color = colors[k % colors.Length],
+                    L = len,
+                    D = 3
+                };
+                t.x = c.x; t.y = c.y; t.z = c.z; t.a = ang.x; t.b = ang.y; t.c = 0;
+                t.update_intrisic_param();
+                t.M_obj_to_camera1 = matrix_model_to_camera1;
+                targets.Add(t);
+                added.Add(t);
+            }
+            return added;
+        }
+
+        /// <summary>углы A, B (градусы) для NavigTarget, чтобы ось цели (локальная Z) смотрела вдоль dir</summary>
+        public static Point3d_GL target_angles_for_dir(Point3d_GL dir)
+        {
+            double n = Math.Sqrt(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
+            if (n < 1e-12) return new Point3d_GL(0, 0, 0);
+            double dx = dir.x / n, dy = dir.y / n, dzz = dir.z / n;
+            // Rx(a)*Ry(b)*(0,0,1) = (sin b, -sin a cos b, cos a cos b); на случай другого порядка/знака поворотов
+            // в matrix_cv перебираем варианты и берём тот, что реально даёт нужное направление (так же, как NavigTarget считает p2)
+            double r2d = 180 / Math.PI;
+            double bx = Math.Asin(Math.Max(-1, Math.Min(1, dx))), ax = Math.Atan2(-dy, dzz);
+            double ay = Math.Asin(Math.Max(-1, Math.Min(1, -dy))), by = Math.Atan2(dx, dzz);
+            var cands = new Point3d_GL[] {
+                new Point3d_GL(ax * r2d, bx * r2d, 0), new Point3d_GL(-ax * r2d, -bx * r2d, 0),
+                new Point3d_GL(ay * r2d, by * r2d, 0), new Point3d_GL(-ay * r2d, -by * r2d, 0) };
+            var best = cands[0];
+            double best_err = double.MaxValue;
+            foreach (var cnd in cands)
+            {
+                var M = UtilMatr.matrix_cv(new Point3d_GL(0, 0, 0), cnd);
+                var z = M * new Point3d_GL(0, 0, 1);
+                double e = (z.x - dx) * (z.x - dx) + (z.y - dy) * (z.y - dy) + (z.z - dzz) * (z.z - dzz);
+                if (e < best_err) { best_err = e; best = cnd; }
+            }
+            return best;
+        }
+
+        public class NavigTargetDto
+        {
+            public string name { get; set; }
+            public float[] color { get; set; }
+            public double x { get; set; }
+            public double y { get; set; }
+            public double z { get; set; }
+            public double a { get; set; }
+            public double b { get; set; }
+            public double c { get; set; }
+            public double d { get; set; }
+            public double l { get; set; }
+        }
+
+        /// <summary>сохранить цели (координаты - в системе модели КТ) в json</summary>
+        public void save_targets(string path)
+        {
+            var list = new List<NavigTargetDto>();
+            if (targets != null)
+                foreach (var t in targets)
+                    list.Add(new NavigTargetDto { name = t.name, color = t.color, x = t.x, y = t.y, z = t.z, a = t.a, b = t.b, c = t.c, d = t.d, l = t.l });
+            var json = Newtonsoft.Json.JsonConvert.SerializeObject(new { targets = list }, Newtonsoft.Json.Formatting.Indented);
+            System.IO.File.WriteAllText(path, json);
+            Console.WriteLine("save_targets: " + list.Count + " -> " + path);
+        }
+
+        /// <summary>загрузить цели из json (append = false - заменить текущие)</summary>
+        public List<NavigTarget> load_targets(string path, bool append = false)
+        {
+            var loaded = new List<NavigTarget>();
+            if (!System.IO.File.Exists(path)) { Console.WriteLine("load_targets: нет файла " + path); return loaded; }
+            var root = Newtonsoft.Json.Linq.JObject.Parse(System.IO.File.ReadAllText(path));
+            var arr = root["targets"] as Newtonsoft.Json.Linq.JArray;
+            if (arr == null) return loaded;
+            foreach (var j in arr)
+            {
+                var dto = j.ToObject<NavigTargetDto>();
+                var t = new NavigTarget();
+                t.name = dto.name;
+                if (dto.color != null && dto.color.Length == 3) t.color = dto.color;
+                t.x = dto.x; t.y = dto.y; t.z = dto.z; t.a = dto.a; t.b = dto.b; t.c = dto.c; t.d = dto.d; t.l = dto.l;
+                t.update_intrisic_param();
+                t.M_obj_to_camera1 = matrix_model_to_camera1;
+                t.create_model = true;
+                t.update_model = true;
+                loaded.Add(t);
+            }
+            if (targets == null) targets = new List<NavigTarget>();
+            if (!append) targets.Clear();
+            targets.AddRange(loaded);
+            Console.WriteLine("load_targets: " + loaded.Count + " <- " + path);
+            return loaded;
+        }
+
         public static Mat get_aruco_info(Mat image, ref System.Drawing.PointF[][] points)
         {
             var dictionary = new Dictionary(Dictionary.PredefinedDictionaryName.Dict4X4_50);
