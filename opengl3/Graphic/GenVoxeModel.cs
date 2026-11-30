@@ -1350,7 +1350,9 @@ namespace opengl3
 
             // Обнуляем выходной буфер (необязательно)
             Gl.BindBuffer(BufferTarget.ShaderStorageBuffer, _ssboOutput);
-            IntPtr zero = IntPtr.Zero;
+            // было: указатель IntPtr.Zero как данные - драйвер читал {размер} байт с адреса 0 (AccessViolation на Intel/AMD).
+            // передаём настоящий массив нулей
+            var zero = new uint[inputVoxels.Length];
             Gl.BufferSubData(BufferTarget.ShaderStorageBuffer, IntPtr.Zero, (uint)inputVoxels.Length * sizeof(uint), zero);
 
             Gl.BindBuffer(BufferTarget.ShaderStorageBuffer, 0);
