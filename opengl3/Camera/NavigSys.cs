@@ -663,6 +663,11 @@ namespace opengl3
             }
             //graphic.buffersGl.setMatrobj(tool_name1, 0, ms[7]);
 
+            // оси инструмента (X красная, Y зелёная, Z синяя) у реального и виртуального робота
+            var eye = UtilMatr.eye_matr(4);
+            tool_frame_real = graphic.addFrame(eye, tool_frame_len, "tool_frame_real"); models_name.Add(tool_frame_real);
+            tool_frame_virt = graphic.addFrame(eye, tool_frame_len, "tool_frame_virt"); models_name.Add(tool_frame_virt);
+
             set_conf_robot_pulse(new double[] { 0, 0, 0, 0, 0, 0 },true,false);
             set_conf_robot_pulse(new double[] { 0, 0, 0, 0, 0, 0 }, true, true);
             //GL1.buffersGl.setTranspobj("t2", 0);
@@ -684,10 +689,44 @@ namespace opengl3
                 }    
             }
 
+            // оси инструмента: фланец (прямая кинематика) * инструмент во фланце
+            var base_m = cur_scene == NavigSys.SceneType.camera1 && M_base_in_world != null ? M_base_in_world : UtilMatr.eye_matr(4);
+            set_tool_frame(graphic, tool_frame_real, base_m, q_real, q_real_rad);
+            set_tool_frame(graphic, tool_frame_virt, base_m, q_virt, q_virt_rad);
+
             for (int i = 0; i < models_name.Count; i++)
             {
                 graphic.buffersGl.setVisibleobj(models_name[i], visible);
             }
+        }
+
+        /// <summary>инструмент во фланце (для показа осей инструмента); null - оси рисуются на фланце</summary>
+        public Matrix<double> M_tool_in_flange;
+        /// <summary>длина осей инструмента, мм</summary>
+        public double tool_frame_len = 40;
+        string tool_frame_real, tool_frame_virt;
+        double[] q_real, q_virt;
+        bool q_real_rad = true, q_virt_rad = true;
+
+        void set_tool_frame(GraphicGL graphic, string name, Matrix<double> base_m, double[] q, bool rad)
+        {
+            if (name == null || q == null || q.Length < 6) return;
+            var M = flange_in_base(q, rad);
+            if (M == null) return;
+            if (M_tool_in_flange != null) M = M * M_tool_in_flange;
+            graphic.buffersGl.setMatrobj(name, 0, UtilMatr.to_matrix(base_m * M));
+        }
+
+        /// <summary>фланец в базе по углам суставов (та же кинематика, что в обратной задаче и hand-eye)</summary>
+        public Matrix<double> flange_in_base(double[] q, bool rad)
+        {
+            try
+            {
+                var pos = RobotFrame.comp_forv_kinem(q, 6, rad, robotType);
+                if (pos.m != null && pos.m.Rows == 4 && pos.m.Cols == 4) return pos.m;
+                return RobotFrame.getMatrixPos(pos, robotType);
+            }
+            catch (Exception) { return null; }
         }
         Matrix4x4f[] qms_virt = new Matrix4x4f[8];
         Matrix4x4f[] qms = new Matrix4x4f[8];
@@ -701,6 +740,11 @@ namespace opengl3
            if(!virt)
             {
                 cur_ang = q;
+                q_real = (double[])q.Clone(); q_real_rad = rad;
+            }
+           else
+            {
+                q_virt = (double[])q.Clone(); q_virt_rad = rad;
             }
            Matrix4x4f base_matrix = Matrix4x4f.Identity;
             if (M_base_in_world != null)

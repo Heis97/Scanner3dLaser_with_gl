@@ -10989,6 +10989,13 @@ namespace opengl3
 
             L("Инструмент во фланце: x; y; z (мм); rx; ry; rz (рад)", x, y, 400);
             textBox_exec_tool = new System.Windows.Forms.TextBox { Text = NavigTargetPlanner.DefaultToolText, Location = new Point(x, y + 22), Size = new Size(400, 22) };
+            // оси инструмента у робота в 3d - по этой же матрице
+            textBox_exec_tool.TextChanged += (s, e) =>
+            {
+                var M = NavigTargetPlanner.ParseTool(textBox_exec_tool.Text);
+                if (M != null && navig_system?.robot != null) { navig_system.robot.M_tool_in_flange = M; glControl1.Invalidate(); }
+            };
+            if (navig_system?.robot != null) navig_system.robot.M_tool_in_flange = NavigTargetPlanner.ParseTool(textBox_exec_tool.Text);
             tab.Controls.Add(textBox_exec_tool);
             y += 56;
             L("Безопасное расстояние, мм", x, y, 200); num_exec_safe = N(x + 210, y - 2, (decimal)NavigTargetPlanner.SafeDistMm, 5, 500);
