@@ -705,6 +705,7 @@ namespace opengl3
             this.rangeSliderVinv_limits_model_h = new RangeSliderVinv();
             this.tabControl_navig = new System.Windows.Forms.TabControl();
             this.tabPage_3d_model_exrtract = new System.Windows.Forms.TabPage();
+            this.button_navig_ct_marker = new System.Windows.Forms.Button();
             this.radioButton_navig_scene_model = new System.Windows.Forms.RadioButton();
             this.radioButton_navig_scene_camera1 = new System.Windows.Forms.RadioButton();
             this.checkBox_navig_camera_vis = new System.Windows.Forms.CheckBox();
@@ -8353,6 +8354,7 @@ namespace opengl3
             // 
             // tabPage_3d_model_exrtract
             // 
+            this.tabPage_3d_model_exrtract.Controls.Add(this.button_navig_ct_marker);
             this.tabPage_3d_model_exrtract.Controls.Add(this.radioButton_navig_scene_model);
             this.tabPage_3d_model_exrtract.Controls.Add(this.radioButton_navig_scene_camera1);
             this.tabPage_3d_model_exrtract.Controls.Add(this.checkBox_navig_camera_vis);
@@ -8383,6 +8385,16 @@ namespace opengl3
             this.tabPage_3d_model_exrtract.TabIndex = 0;
             this.tabPage_3d_model_exrtract.Text = "Выделение 3д модели";
             this.tabPage_3d_model_exrtract.UseVisualStyleBackColor = true;
+            // 
+            // button_navig_ct_marker
+            // 
+            this.button_navig_ct_marker.Location = new System.Drawing.Point(14, 320);
+            this.button_navig_ct_marker.Name = "button_navig_ct_marker";
+            this.button_navig_ct_marker.Size = new System.Drawing.Size(181, 30);
+            this.button_navig_ct_marker.TabIndex = 163;
+            this.button_navig_ct_marker.Text = "Найти маркер";
+            this.button_navig_ct_marker.UseVisualStyleBackColor = true;
+            this.button_navig_ct_marker.Click += new System.EventHandler(this.button_navig_ct_marker_Click);
             // 
             // radioButton_navig_scene_model
             // 
@@ -8474,7 +8486,7 @@ namespace opengl3
             // 
             // button_generate_model_ct_full_area
             // 
-            this.button_generate_model_ct_full_area.Location = new System.Drawing.Point(14, 300);
+            this.button_generate_model_ct_full_area.Location = new System.Drawing.Point(14, 246);
             this.button_generate_model_ct_full_area.Name = "button_generate_model_ct_full_area";
             this.button_generate_model_ct_full_area.Size = new System.Drawing.Size(181, 30);
             this.button_generate_model_ct_full_area.TabIndex = 154;
@@ -8556,7 +8568,7 @@ namespace opengl3
             // 
             // hScrollBar_binar_ct
             // 
-            this.hScrollBar_binar_ct.Location = new System.Drawing.Point(14, 151);
+            this.hScrollBar_binar_ct.Location = new System.Drawing.Point(14, 110);
             this.hScrollBar_binar_ct.Maximum = 254;
             this.hScrollBar_binar_ct.Name = "hScrollBar_binar_ct";
             this.hScrollBar_binar_ct.Size = new System.Drawing.Size(252, 30);
@@ -8579,7 +8591,7 @@ namespace opengl3
             // label_ct_bin
             // 
             this.label_ct_bin.AutoSize = true;
-            this.label_ct_bin.Location = new System.Drawing.Point(11, 135);
+            this.label_ct_bin.Location = new System.Drawing.Point(11, 83);
             this.label_ct_bin.Name = "label_ct_bin";
             this.label_ct_bin.Size = new System.Drawing.Size(101, 16);
             this.label_ct_bin.TabIndex = 141;
@@ -8600,7 +8612,7 @@ namespace opengl3
             // 
             // hScrollBar_gauss_ct
             // 
-            this.hScrollBar_gauss_ct.Location = new System.Drawing.Point(14, 208);
+            this.hScrollBar_gauss_ct.Location = new System.Drawing.Point(14, 156);
             this.hScrollBar_gauss_ct.Maximum = 20;
             this.hScrollBar_gauss_ct.Name = "hScrollBar_gauss_ct";
             this.hScrollBar_gauss_ct.Size = new System.Drawing.Size(252, 30);
@@ -8610,7 +8622,7 @@ namespace opengl3
             // 
             // but_generate_model_ct
             // 
-            this.but_generate_model_ct.Location = new System.Drawing.Point(14, 264);
+            this.but_generate_model_ct.Location = new System.Drawing.Point(14, 210);
             this.but_generate_model_ct.Name = "but_generate_model_ct";
             this.but_generate_model_ct.Size = new System.Drawing.Size(181, 30);
             this.but_generate_model_ct.TabIndex = 144;
@@ -8621,7 +8633,7 @@ namespace opengl3
             // label_ct_gauss
             // 
             this.label_ct_gauss.AutoSize = true;
-            this.label_ct_gauss.Location = new System.Drawing.Point(11, 192);
+            this.label_ct_gauss.Location = new System.Drawing.Point(11, 140);
             this.label_ct_gauss.Name = "label_ct_gauss";
             this.label_ct_gauss.Size = new System.Drawing.Size(101, 16);
             this.label_ct_gauss.TabIndex = 143;
@@ -10201,6 +10213,7 @@ namespace opengl3
         private System.Windows.Forms.TabPage tabPage_virt_navig;
         private System.Windows.Forms.TextBox textBox_navig_robot_servo_speed;
         private System.Windows.Forms.Button button_robot_navig_servo_speed_set;
+        private System.Windows.Forms.Button button_navig_ct_marker;
     }
 }
 

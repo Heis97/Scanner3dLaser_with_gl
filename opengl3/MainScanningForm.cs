@@ -11281,7 +11281,7 @@ namespace opengl3
         // ================= маркер на КТ и тестовые цели =================
         string navig_tools_json = "tools_navig.json";      // копия файла из папки NavigSysVision
         string navig_targets_json = "navig_targets.json";
-        int navig_ct_marker_ind = 0;                       // Ind инструмента в tools_navig.json
+        int navig_ct_marker_ind = 1;                       // Ind инструмента в tools_navig.json
 
         /// <summary>найти маркер на КТ, зарегистрировать модель к нему и поставить тестовые цели в центры сфер</summary>
         void navig_ct_marker_registr(bool add_test_targets = true)
@@ -11351,7 +11351,7 @@ namespace opengl3
 
             //ct_info = DicomSorter.LoadAndSortSlices(@"C:\Users\Insitu\Downloads\21_spine_trauma_dicom_free\1_compress_fract_typical_ct\31378\3");
             Console.WriteLine("navig_model");
-            var navig_model = new NavigModel("dicom_series_mask");
+            var navig_model = new NavigModel("dicom_series_mask_marker6c");
             Console.WriteLine("load_done");
             double h_reg_p = 43;
             navig_model.registr_ps = new Point3d_GL[] { new Point3d_GL(9,9, h_reg_p), new Point3d_GL(31, 9, h_reg_p), new Point3d_GL(31, 61, h_reg_p), new Point3d_GL(9, 61, h_reg_p) };
