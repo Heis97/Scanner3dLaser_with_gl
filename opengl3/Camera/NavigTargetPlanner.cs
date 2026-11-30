@@ -37,7 +37,7 @@ namespace opengl3
     public static class NavigTargetPlanner
     {
         /// <summary>безопасное расстояние от точки входа вдоль оси цели (наружу), мм</summary>
-        public static double SafeDistMm = 50;
+        public static double SafeDistMm = 150;
         /// <summary>шаг перебора свободного угла, градусы (затем уточняется с шагом 1)</summary>
         public static double ThetaStepDeg = 10;
         /// <summary>шаг проверки прямой "подход -> цель", мм</summary>
@@ -48,7 +48,7 @@ namespace opengl3
         public static double IkTolMm = 0.5, IkTolDeg = 0.5;
 
         /// <summary>инструмент по умолчанию: кончик в 150 мм по оси Z фланца, ось инструмента = ось Z фланца</summary>
-        public const string DefaultToolText = "0; 0; 150; 0; 0; 0";
+        public const string DefaultToolText = "100; -100; 38; 1.57; 0.78; 0";
 
         /// <summary>"x; y; z; rx; ry; rz" (мм, радианы, как RobotFrame RC5) -> матрица инструмента во фланце</summary>
         public static Matrix<double> ParseTool(string text)
