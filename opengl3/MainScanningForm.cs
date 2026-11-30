@@ -10941,6 +10941,7 @@ namespace opengl3
             if (navig_vision?.IsConnected == true)
             {
                 navig_system.navigation_processing_set_scene_external(navig_vision);
+                glControl1.Invalidate();
             }
             
             var qs = NavigRobotClient.parse_pose(label_navig_robot_status_pose.Text);
