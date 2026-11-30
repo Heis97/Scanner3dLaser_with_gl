@@ -8820,6 +8820,7 @@ namespace opengl3
 
 
             load_navig_sys_3cam();
+            navig_exec_build_ui();
             fast_load_ct();
 
         }
@@ -10946,7 +10947,334 @@ namespace opengl3
             
             var qs = NavigRobotClient.parse_pose(label_navig_robot_status_pose.Text);
             navig_system.robot.set_conf_robot_pulse(qs, false, false);
+            navig_exec_track_tick();
         }
+        #region navig_target_execute
+        // ================= выполнение целевых позиций: предпросмотр на виртуальном роботе, подход и ввод по оси =================
+        System.Windows.Forms.TextBox textBox_exec_tool;
+        System.Windows.Forms.NumericUpDown num_exec_safe, num_exec_depth, num_exec_lin_speed, num_exec_joint_speed;
+        System.Windows.Forms.FlowLayoutPanel flow_exec_targets;
+        System.Windows.Forms.Label label_exec_status;
+        System.Windows.Forms.CheckBox checkBox_exec_track;
+        System.Windows.Forms.RadioButton radio_exec_show_app, radio_exec_show_tgt;
+        TargetPlan exec_plan;                      // последний рассчитанный план (то, что показано на виртуальном роботе)
+        NavigTarget exec_target;                   // выбранная цель
+        enum ExecStage { None, Approach, Target }
+        ExecStage exec_stage = ExecStage.None;     // куда сейчас ведётся робот
+        Matrix<double> exec_last_track_M;          // последняя отправленная при слежении уставка фланца
+        bool exec_servo_events = false;
+        /// <summary>скачок цели за один такт слежения, при котором слежение останавливается (ошибка распознавания), мм</summary>
+        double exec_track_max_jump_mm = 20;
+
+        void navig_exec_build_ui()
+        {
+            var tab = tabPage_navig_target_execute;
+            if (tab == null || textBox_exec_tool != null) return;
+            int x = 10, y = 10;
+            System.Windows.Forms.Label L(string text, int lx, int ly, int w = 300)
+            {
+                var l = new System.Windows.Forms.Label { Text = text, Location = new Point(lx, ly), Size = new Size(w, 20) };
+                tab.Controls.Add(l); return l;
+            }
+            System.Windows.Forms.NumericUpDown N(int nx, int ny, decimal val, decimal min, decimal max, int dec = 0, decimal inc = 1)
+            {
+                var n = new System.Windows.Forms.NumericUpDown { Location = new Point(nx, ny), Size = new Size(90, 22), Minimum = min, Maximum = max, DecimalPlaces = dec, Increment = inc, Value = val };
+                tab.Controls.Add(n); return n;
+            }
+            System.Windows.Forms.Button B(string text, int bx, int by, int w, EventHandler h)
+            {
+                var b = new System.Windows.Forms.Button { Text = text, Location = new Point(bx, by), Size = new Size(w, 32) };
+                b.Click += h; tab.Controls.Add(b); return b;
+            }
+
+            L("Инструмент во фланце: x; y; z (мм); rx; ry; rz (рад)", x, y, 400);
+            textBox_exec_tool = new System.Windows.Forms.TextBox { Text = NavigTargetPlanner.DefaultToolText, Location = new Point(x, y + 22), Size = new Size(400, 22) };
+            tab.Controls.Add(textBox_exec_tool);
+            y += 56;
+            L("Безопасное расстояние, мм", x, y, 200); num_exec_safe = N(x + 210, y - 2, (decimal)NavigTargetPlanner.SafeDistMm, 5, 500);
+            y += 28;
+            L("Глубина от точки входа, мм", x, y, 200); num_exec_depth = N(x + 210, y - 2, 0, -100, 200, 1, 0.5m);
+            y += 28;
+            L("Скорость подхода (доля, суставы)", x, y, 200); num_exec_joint_speed = N(x + 210, y - 2, 0.15m, 0.01m, 1m, 2, 0.05m);
+            y += 28;
+            L("Скорость по оси, мм/с", x, y, 200); num_exec_lin_speed = N(x + 210, y - 2, 10, 1, 100);
+            y += 36;
+
+            B("Обновить список целей", x, y, 200, (s, e) => navig_exec_rebuild_targets());
+            y += 40;
+            flow_exec_targets = new System.Windows.Forms.FlowLayoutPanel { Location = new Point(x, y), Size = new Size(860, 170), AutoScroll = true, BorderStyle = System.Windows.Forms.BorderStyle.FixedSingle };
+            tab.Controls.Add(flow_exec_targets);
+            y += 180;
+
+            L("Показать на виртуальном роботе:", x, y, 220);
+            radio_exec_show_app = new System.Windows.Forms.RadioButton { Text = "точку подхода", Location = new Point(x + 230, y - 3), Size = new Size(130, 24), Checked = true };
+            radio_exec_show_tgt = new System.Windows.Forms.RadioButton { Text = "цель", Location = new Point(x + 370, y - 3), Size = new Size(80, 24) };
+            radio_exec_show_app.CheckedChanged += (s, e) => navig_exec_show_virt();
+            radio_exec_show_tgt.CheckedChanged += (s, e) => navig_exec_show_virt();
+            tab.Controls.Add(radio_exec_show_app); tab.Controls.Add(radio_exec_show_tgt);
+            y += 34;
+            B("Пересчитать для текущего положения", x, y, 300, (s, e) => navig_exec_plan_selected(true));
+            y += 44;
+
+            L("Робот должен быть в режиме servo (кнопка запуска servo на вкладке робота).", x, y, 600);
+            y += 24;
+            B("1. Подъехать к точке подхода (по суставам)", x, y, 330, (s, e) => navig_exec_move_approach());
+            B("СТОП", x + 560, y, 120, (s, e) => navig_exec_stop("остановлено оператором"));
+            y += 40;
+            B("2. Ввод по оси к цели (по прямой)", x, y, 330, (s, e) => navig_exec_move_axis(ExecStage.Target));
+            B("Отвод на точку подхода (по прямой)", x + 340, y, 210, (s, e) => navig_exec_move_axis(ExecStage.Approach));
+            y += 40;
+            checkBox_exec_track = new System.Windows.Forms.CheckBox { Text = "Следить за целью (робот повторяет движение маркера)", Location = new Point(x, y), Size = new Size(500, 24) };
+            checkBox_exec_track.CheckedChanged += (s, e) => navig_exec_track_changed();
+            tab.Controls.Add(checkBox_exec_track);
+            y += 34;
+            label_exec_status = new System.Windows.Forms.Label { Location = new Point(x, y), Size = new Size(860, 220), Font = new System.Drawing.Font("Consolas", 9F), BorderStyle = System.Windows.Forms.BorderStyle.FixedSingle };
+            tab.Controls.Add(label_exec_status);
+        }
+
+        void navig_exec_status(string text)
+        {
+            if (label_exec_status == null) return;
+            if (label_exec_status.InvokeRequired) { label_exec_status.BeginInvoke((Action)(() => navig_exec_status(text))); return; }
+            label_exec_status.Text = text;
+            Console.WriteLine("exec: " + text.Replace("\n", " | "));
+        }
+
+        void navig_exec_rebuild_targets()
+        {
+            flow_exec_targets.Controls.Clear();
+            if (navig_system?.targets == null) return;
+            foreach (var t in navig_system.targets)
+            {
+                if (t.name != null && t.name.StartsWith(NavigSys.axis_marker_prefix)) continue;
+                var b = new System.Windows.Forms.Button { Text = t.name ?? "цель", Size = new Size(160, 40), Tag = t };
+                b.Click += (s, e) => { exec_target = (NavigTarget)((System.Windows.Forms.Button)s).Tag; navig_exec_plan_selected(true); };
+                flow_exec_targets.Controls.Add(b);
+            }
+            navig_exec_status("Целей: " + flow_exec_targets.Controls.Count + ". Нажмите на цель, чтобы увидеть позицию робота.");
+        }
+
+        Matrix<double> navig_exec_tool()
+        {
+            var M = NavigTargetPlanner.ParseTool(textBox_exec_tool.Text);
+            if (M == null) navig_exec_status("Неверная матрица инструмента: нужно 6 чисел x; y; z; rx; ry; rz");
+            return M;
+        }
+
+        /// <summary>рассчитать план для выбранной цели по текущей позе цели и робота; show - показать на виртуальном роботе</summary>
+        TargetPlan navig_exec_compute_plan()
+        {
+            if (exec_target == null) { navig_exec_status("Цель не выбрана"); return null; }
+            var tool = navig_exec_tool();
+            if (tool == null) return null;
+            var M_t = navig_system.target_in_robot_base(exec_target);
+            var q_ref = navig_system.robot.get_actual_pose_deg();
+            var t0 = DateTime.Now;
+            var plan = NavigTargetPlanner.Plan(exec_target.name, M_t, tool, q_ref, (double)num_exec_safe.Value, (double)num_exec_depth.Value);
+            if (!plan.ok) { navig_exec_status(exec_target.name + ": " + plan.error); return null; }
+            Console.WriteLine("exec plan " + Math.Round((DateTime.Now - t0).TotalMilliseconds) + " мс");
+            return plan;
+        }
+
+        void navig_exec_plan_selected(bool show)
+        {
+            var plan = navig_exec_compute_plan();
+            if (plan == null) return;
+            exec_plan = plan;
+            if (show) navig_exec_show_virt();
+            var robot_q = navig_system.robot.get_actual_pose_deg();
+            navig_exec_status(
+                "Цель: " + plan.name + "\n" +
+                "Поворот инструмента вокруг оси: " + Math.Round(plan.theta_deg, 1) + " град, конфигурация " + plan.turn + "\n" +
+                "Наибольший поворот сустава до подхода: " + Math.Round(plan.cost_deg, 1) + " град" + (robot_q == null ? " (робот не подключён - от нуля)" : "") + "\n" +
+                "Подход (q, град): " + plan.q_approach_str + "\n" +
+                "Цель    (q, град): " + plan.q_target_str + "\n" +
+                "Фланец на подходе: " + new RobotFrame(plan.M_flange_approach, RobotFrame.RobotType.RC5).frame + "\n" +
+                "Фланец на цели:    " + new RobotFrame(plan.M_flange_target, RobotFrame.RobotType.RC5).frame);
+        }
+
+        void navig_exec_show_virt()
+        {
+            if (exec_plan == null) return;
+            var q = radio_exec_show_tgt.Checked ? exec_plan.q_target_rad : exec_plan.q_approach_rad;
+            navig_system.robot.set_conf_robot_pulse(q, true, true);
+            glControl1.Invalidate();
+        }
+
+        static double navig_exec_max_joint_diff_deg(double[] q_deg, double[] q_rad)
+        {
+            double m = 0;
+            for (int i = 0; i < 6; i++)
+            {
+                double d = q_deg[i] - q_rad[i] * 180 / Math.PI;
+                while (d > 180) d -= 360;
+                while (d < -180) d += 360;
+                m = Math.Max(m, Math.Abs(d));
+            }
+            return m;
+        }
+
+        static double navig_exec_dist(Matrix<double> a, Matrix<double> b, out double ang_deg)
+        {
+            double dp = 0, tr = 0;
+            for (int r = 0; r < 3; r++)
+            {
+                dp += Math.Pow(a[r, 3] - b[r, 3], 2);
+                for (int c = 0; c < 3; c++) tr += a[r, c] * b[r, c];
+            }
+            ang_deg = Math.Acos(Math.Max(-1, Math.Min(1, (tr - 1) / 2))) * 180 / Math.PI;
+            return Math.Sqrt(dp);
+        }
+
+        /// <summary>1. переезд к точке подхода по суставам (команда pose в режиме servo)</summary>
+        void navig_exec_move_approach()
+        {
+            if (!navig_system.robot.IsConnected) { navig_exec_status("Робот не подключён"); return; }
+            if (exec_plan == null) { navig_exec_status("Сначала выберите цель и проверьте позицию на виртуальном роботе"); return; }
+            var shown = exec_plan;
+            // пересчёт по свежим данным: если цель сдвинулась относительно показанного - только обновляем показ
+            var plan = navig_exec_compute_plan();
+            if (plan == null) return;
+            var d = navig_exec_dist(plan.M_flange_approach, shown.M_flange_approach, out double da);
+            if (d > 3 || da > 3)
+            {
+                exec_plan = plan;
+                radio_exec_show_app.Checked = true;
+                navig_exec_show_virt();
+                navig_exec_status("Цель сдвинулась на " + Math.Round(d, 1) + " мм / " + Math.Round(da, 1) + " град с момента показа.\n" +
+                    "Позиция на виртуальном роботе обновлена - проверьте и нажмите ещё раз.");
+                return;
+            }
+            exec_plan = plan;
+            navig_exec_set_tracking(false);
+            navig_system.robot.stop_cart_servo();
+            navig_system.robot.send_servo_speed((double)num_exec_joint_speed.Value);
+            navig_system.robot.send_navig_robot(" pose " + plan.q_approach_str + "\n");
+            exec_stage = ExecStage.Approach;
+            exec_last_track_M = plan.M_flange_approach;
+            radio_exec_show_app.Checked = true;
+            navig_exec_show_virt();
+            navig_exec_status("Едем к точке подхода " + plan.name + " (по суставам).\nq: " + plan.q_approach_str);
+        }
+
+        /// <summary>2. движение по прямой вдоль оси цели: к цели или обратно на точку подхода</summary>
+        void navig_exec_move_axis(ExecStage stage)
+        {
+            if (!navig_system.robot.IsConnected) { navig_exec_status("Робот не подключён"); return; }
+            if (exec_plan == null) { navig_exec_status("Цель не выбрана"); return; }
+            var q = navig_system.robot.get_actual_pose_deg();
+            if (q == null) { navig_exec_status("От робота не пришла текущая поза"); return; }
+
+            // робот должен быть на оси цели: на точке подхода, на цели или между ними
+            var plan = navig_exec_compute_plan();
+            if (plan == null) return;
+            var M_cur = new RobotFrame(new Pose(q, false), RobotFrame.RobotType.RC5).getMatrix();
+            var inv_tool = UtilOpenCV.inv(navig_exec_tool());
+            var tool_cur = M_cur * UtilOpenCV.inv(inv_tool);                // кончик инструмента сейчас
+            var in_target = UtilOpenCV.inv(plan.M_target_in_base) * tool_cur; // он же в системе цели
+            double off_axis = Math.Sqrt(in_target[0, 3] * in_target[0, 3] + in_target[1, 3] * in_target[1, 3]);
+            double axis_ang = Math.Acos(Math.Max(-1, Math.Min(1, in_target[2, 2]))) * 180 / Math.PI;
+            if (off_axis > 3 || axis_ang > 3 || in_target[2, 3] < -plan.safe_mm - 5)
+            {
+                navig_exec_status("Инструмент не на оси цели (смещение " + Math.Round(off_axis, 1) + " мм, угол " + Math.Round(axis_ang, 1) +
+                    " град, до входа " + Math.Round(-in_target[2, 3], 1) + " мм).\nСначала подъедьте к точке подхода (кнопка 1).");
+                return;
+            }
+            // свободный угол оставляем тем, на котором робот стоит сейчас, чтобы при движении по оси он не крутил инструмент
+            plan.theta_deg = Math.Atan2(in_target[1, 0], in_target[0, 0]) * 180 / Math.PI;
+            plan.M_flange_approach = NavigTargetPlanner.FlangeFor(plan.M_target_in_base, inv_tool, plan.theta_deg, -plan.safe_mm);
+            plan.M_flange_target = NavigTargetPlanner.FlangeFor(plan.M_target_in_base, inv_tool, plan.theta_deg, plan.depth_mm);
+            exec_plan = plan;
+
+            if (!navig_exec_start_servo()) return;
+            exec_stage = stage;
+            var M = stage == ExecStage.Target ? plan.M_flange_target : plan.M_flange_approach;
+            exec_last_track_M = M;
+            navig_system.robot.cart_servo.SetTarget(M);
+            navig_exec_status((stage == ExecStage.Target ? "Ввод по оси к цели " : "Отвод на точку подхода ") + plan.name +
+                ", " + num_exec_lin_speed.Value + " мм/с." + (checkBox_exec_track.Checked ? "\nСлежение включено." : ""));
+        }
+
+        bool navig_exec_start_servo()
+        {
+            var robot = navig_system.robot;
+            if (robot.cart_servo == null || !robot.cart_servo.IsRunning)
+            {
+                if (!robot.start_cart_servo(1.0))
+                {
+                    navig_exec_status("Не удалось запустить ведение по прямой: " + robot.cart_servo?.LastError);
+                    return false;
+                }
+            }
+            var cs = robot.cart_servo;
+            cs.SpeedScale = 1.0;
+            cs.LinSpeed = (double)num_exec_lin_speed.Value;
+            cs.LinAccel = cs.LinSpeed * 4;
+            cs.AngSpeedDeg = 15;
+            cs.AngAccelDeg = 60;
+            if (!exec_servo_events)
+            {
+                cs.Stopped += msg => { navig_exec_set_tracking(false); navig_exec_status("Робот остановлен: " + msg); };
+                exec_servo_events = true;
+            }
+            return true;
+        }
+
+        void navig_exec_stop(string why)
+        {
+            navig_exec_set_tracking(false);
+            navig_system.robot.stop_cart_servo();
+            exec_stage = ExecStage.None;
+            navig_exec_status(why);
+        }
+
+        void navig_exec_set_tracking(bool on)
+        {
+            if (checkBox_exec_track == null) return;
+            if (checkBox_exec_track.InvokeRequired) { checkBox_exec_track.BeginInvoke((Action)(() => navig_exec_set_tracking(on))); return; }
+            if (checkBox_exec_track.Checked != on) checkBox_exec_track.Checked = on;
+        }
+
+        void navig_exec_track_changed()
+        {
+            if (!checkBox_exec_track.Checked) return;
+            if (exec_plan == null || exec_stage == ExecStage.None)
+            {
+                navig_exec_status("Слежение: сначала подъедьте к точке подхода (кнопка 1) или начните ввод по оси");
+                navig_exec_set_tracking(false);
+                return;
+            }
+            if (!navig_system.robot.IsConnected || !navig_exec_start_servo()) { navig_exec_set_tracking(false); return; }
+            navig_system.robot.cart_servo.SetTarget(exec_last_track_M ?? exec_plan.M_flange_approach);
+            navig_exec_status("Слежение за целью " + exec_plan.name + " включено (" + (exec_stage == ExecStage.Target ? "на цели" : "на точке подхода") + ")");
+        }
+
+        /// <summary>каждый такт навигации: при слежении сдвигаем уставку фланца вслед за целью (свободный угол сохраняется)</summary>
+        void navig_exec_track_tick()
+        {
+            if (checkBox_exec_track == null || !checkBox_exec_track.Checked || exec_plan == null || exec_target == null) return;
+            var cs = navig_system.robot.cart_servo;
+            if (cs == null || !cs.IsRunning) { navig_exec_set_tracking(false); return; }
+            var M_t = navig_system.target_in_robot_base(exec_target);
+            if (M_t == null) return;   // маркер не виден - робот держит последнюю уставку
+            var tool = NavigTargetPlanner.ParseTool(textBox_exec_tool.Text);
+            if (tool == null) return;
+            var inv_tool = UtilOpenCV.inv(tool);
+            double off = exec_stage == ExecStage.Target ? exec_plan.depth_mm : -exec_plan.safe_mm;
+            var M = NavigTargetPlanner.FlangeFor(M_t, inv_tool, exec_plan.theta_deg, off);
+            if (exec_last_track_M != null)
+            {
+                var d = navig_exec_dist(M, exec_last_track_M, out double da);
+                if (d > exec_track_max_jump_mm) { navig_exec_stop("Слежение остановлено: цель скачком сдвинулась на " + Math.Round(d, 1) + " мм (ошибка распознавания?)"); return; }
+                if (d < 0.2 && da < 0.2) return;   // мелкий шум не отправляем
+            }
+            exec_plan.M_target_in_base = M_t;
+            exec_plan.M_flange_approach = NavigTargetPlanner.FlangeFor(M_t, inv_tool, exec_plan.theta_deg, -exec_plan.safe_mm);
+            exec_plan.M_flange_target = NavigTargetPlanner.FlangeFor(M_t, inv_tool, exec_plan.theta_deg, exec_plan.depth_mm);
+            exec_last_track_M = M;
+            cs.SetTarget(M);
+        }
+        #endregion
         NavigVisionClient navig_vision;
         private async void but_con_navig_sys_Click(object sender, EventArgs e)
         {
