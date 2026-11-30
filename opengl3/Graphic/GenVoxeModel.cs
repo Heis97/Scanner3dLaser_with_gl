@@ -48,7 +48,6 @@ namespace opengl3
             Width = width;
             Height = height;
             Depth = depth;
-            ComputeMaxCounts();
             CreateBuffers();
             
             var CompShaderGL = graphic.assembCode(new string[] { @"Graphic\Shaders\Comp\from_voxels_mesh_v2.glsl" });
@@ -76,12 +75,15 @@ namespace opengl3
             // Буфер выходных вершин (vec3 = 3 float)
             vertexSSBO = Gl.GenBuffer();
             Gl.BindBuffer(BufferTarget.ShaderStorageBuffer, vertexSSBO);
-            Gl.BufferData(BufferTarget.ShaderStorageBuffer, maxVertexCount * 3 * sizeof(float), IntPtr.Zero, BufferUsage.DynamicDraw);
+            // размер задаётся в EnsureOutputBuffers по результату первого прохода (раньше - худший случай, ~1 ГБ)
+            Gl.BufferData(BufferTarget.ShaderStorageBuffer, minCapacity * 3 * sizeof(float), IntPtr.Zero, BufferUsage.DynamicDraw);
+            vertexCapacity = minCapacity;
 
             // Буфер выходных индексов (uint)
             indexSSBO = Gl.GenBuffer();
             Gl.BindBuffer(BufferTarget.ShaderStorageBuffer, indexSSBO);
-            Gl.BufferData(BufferTarget.ShaderStorageBuffer, maxIndexCount * sizeof(uint), IntPtr.Zero, BufferUsage.DynamicDraw);
+            Gl.BufferData(BufferTarget.ShaderStorageBuffer, minCapacity * sizeof(uint), IntPtr.Zero, BufferUsage.DynamicDraw);
+            indexCapacity = minCapacity;
 
 
             // Счётчик вершин (один uint)
@@ -649,6 +651,136 @@ namespace opengl3
             Gl.DeleteShader(shader);
         }
 
+        // ---------- выходные буферы по размеру результата ----------
+        private const uint minCapacity = 3;
+        private uint vertexCapacity = 0;   // вершин помещается в vertexSSBO
+        private uint indexCapacity = 0;    // индексов помещается в indexSSBO
+
+        private void ResetCounters()
+        {
+            uint zero = 0;
+            Gl.BindBuffer(BufferTarget.ShaderStorageBuffer, vertexCounterSSBO);
+            Gl.BufferSubData(BufferTarget.ShaderStorageBuffer, IntPtr.Zero, sizeof(uint), zero);
+            Gl.BindBuffer(BufferTarget.ShaderStorageBuffer, indexCounterSSBO);
+            Gl.BufferSubData(BufferTarget.ShaderStorageBuffer, IntPtr.Zero, sizeof(uint), zero);
+            Gl.BindBuffer(BufferTarget.ShaderStorageBuffer, 0);
+        }
+
+        private uint ReadCounter(uint ssbo, string name)
+        {
+            uint val = 0;
+            Gl.BindBuffer(BufferTarget.ShaderStorageBuffer, ssbo);
+            var ptr = Gl.MapBuffer(BufferTarget.ShaderStorageBuffer, BufferAccess.ReadOnly);
+            if (ptr != IntPtr.Zero)
+            {
+                val = Marshal.PtrToStructure<uint>(ptr);
+                Gl.UnmapBuffer(BufferTarget.ShaderStorageBuffer);
+            }
+            else Console.WriteLine("Failed to map " + name);
+            Gl.BindBuffer(BufferTarget.ShaderStorageBuffer, 0);
+            return val;
+        }
+
+        /// <summary>буферы вершин и индексов не меньше нужного; при нехватке видеопамяти - понятное исключение вместо падения</summary>
+        private void EnsureOutputBuffers(uint vertexCount, uint indexCount)
+        {
+            uint vNeed = Math.Max(vertexCount, minCapacity);
+            uint iNeed = Math.Max(indexCount, minCapacity);
+            ulong vBytes = (ulong)vNeed * 3 * sizeof(float);
+            ulong iBytes = (ulong)iNeed * sizeof(uint);
+            if (vBytes > int.MaxValue || iBytes > int.MaxValue)
+                throw new InvalidOperationException($"Слишком большая сетка: {vertexCount} вершин. Уменьшите область или поднимите порог.");
+            while (Gl.GetError() != ErrorCode.NoError) { }   // сбросить старые ошибки
+
+            if (vNeed > vertexCapacity)
+            {
+                Gl.BindBuffer(BufferTarget.ShaderStorageBuffer, vertexSSBO);
+                Gl.BufferData(BufferTarget.ShaderStorageBuffer, (uint)vBytes, IntPtr.Zero, BufferUsage.DynamicDraw);
+                var err = Gl.GetError();
+                Gl.BindBuffer(BufferTarget.ShaderStorageBuffer, 0);
+                if (err != ErrorCode.NoError)
+                {
+                    vertexCapacity = 0;
+                    throw new InvalidOperationException($"Не удалось выделить {vBytes / 1048576} МБ видеопамяти под вершины ({err}).");
+                }
+                vertexCapacity = vNeed;
+            }
+            if (iNeed > indexCapacity)
+            {
+                Gl.BindBuffer(BufferTarget.ShaderStorageBuffer, indexSSBO);
+                Gl.BufferData(BufferTarget.ShaderStorageBuffer, (uint)iBytes, IntPtr.Zero, BufferUsage.DynamicDraw);
+                var err = Gl.GetError();
+                Gl.BindBuffer(BufferTarget.ShaderStorageBuffer, 0);
+                if (err != ErrorCode.NoError)
+                {
+                    indexCapacity = 0;
+                    throw new InvalidOperationException($"Не удалось выделить {iBytes / 1048576} МБ видеопамяти под индексы ({err}).");
+                }
+                indexCapacity = iNeed;
+            }
+            Console.WriteLine($"Mesh buffers: {vertexCount} vertices, {(vBytes + iBytes) / 1048576} MB");
+        }
+
+        /// <summary>выходные буферы - до минимума (сама сетка уже скопирована в память программы)</summary>
+        private void ReleaseOutputBuffers()
+        {
+            Gl.BindBuffer(BufferTarget.ShaderStorageBuffer, vertexSSBO);
+            Gl.BufferData(BufferTarget.ShaderStorageBuffer, minCapacity * 3 * sizeof(float), IntPtr.Zero, BufferUsage.DynamicDraw);
+            Gl.BindBuffer(BufferTarget.ShaderStorageBuffer, indexSSBO);
+            Gl.BufferData(BufferTarget.ShaderStorageBuffer, minCapacity * sizeof(uint), IntPtr.Zero, BufferUsage.DynamicDraw);
+            Gl.BindBuffer(BufferTarget.ShaderStorageBuffer, 0);
+            vertexCapacity = minCapacity;
+            indexCapacity = minCapacity;
+        }
+
+        /// <summary>
+        /// проход 0 считает вершины, затем буферы выделяются ровно под них, проход 1 записывает сетку.
+        /// Программа и привязки SSBO уже установлены, uniform-переменные заданы.
+        /// </summary>
+        private void RunTwoPasses(int passLoc, int groupsX, int groupsY, int groupsZ, out uint vertexCount, out uint indexCount)
+        {
+            // --- Первый проход: подсчёт ---
+            ResetCounters();
+            Gl.Uniform1(passLoc, 0);
+            Gl.DispatchCompute((uint)groupsX, (uint)groupsY, (uint)groupsZ);
+            Gl.MemoryBarrier(MemoryBarrierMask.AtomicCounterBarrierBit | MemoryBarrierMask.ShaderStorageBarrierBit);
+            uint vNeed = ReadCounter(vertexCounterSSBO, "vertex counter");
+            uint iNeed = ReadCounter(indexCounterSSBO, "index counter");
+            Console.WriteLine($"Pass 0: vertexCount = {vNeed}, indexCount = {iNeed}");
+
+            EnsureOutputBuffers(vNeed, iNeed);
+            // после BufferData привязки перепривязываем
+            Gl.UseProgram(computeProgram);
+            Gl.BindBufferBase(BufferTarget.ShaderStorageBuffer, 1, vertexSSBO);
+            Gl.BindBufferBase(BufferTarget.ShaderStorageBuffer, 6, indexSSBO);
+
+            // --- Второй проход: запись ---
+            ResetCounters();
+            Gl.Uniform1(passLoc, 1);
+            Gl.DispatchCompute((uint)groupsX, (uint)groupsY, (uint)groupsZ);
+            Gl.MemoryBarrier(MemoryBarrierMask.ShaderStorageBarrierBit);
+            vertexCount = ReadCounter(vertexCounterSSBO, "vertex counter final");
+            indexCount = ReadCounter(indexCounterSSBO, "index counter final");
+            Console.WriteLine($"Final vertexCount = {vertexCount}, indexCount = {indexCount}");
+
+            // проходы считают одинаково; на всякий случай не читаем больше, чем выделено
+            if (vertexCount > vertexCapacity || indexCount > indexCapacity)
+            {
+                Console.WriteLine($"Warning: pass 1 > pass 0 ({vertexCount} > {vertexCapacity}), лишнее отброшено");
+                vertexCount = Math.Min(vertexCount, vertexCapacity);
+                indexCount = Math.Min(indexCount, indexCapacity);
+            }
+            indexCount -= indexCount % 3;
+        }
+
+        /// <summary>освободить видеопамять объекта (вызывать перед созданием нового VoxelToStlGpu)</summary>
+        public void Dispose()
+        {
+            Gl.DeleteBuffers(voxelSSBO, vertexSSBO, indexSSBO, vertexCounterSSBO, indexCounterSSBO, triTableSSBO);
+            Gl.DeleteProgram(computeProgram);
+            vertexCapacity = indexCapacity = 0;
+        }
+
         public void SetVoxelData(bool[,,] voxels)
         {
             // Преобразуем 3D-массив bool в одномерный массив uint
@@ -691,7 +823,7 @@ namespace opengl3
             var smoother = new VoxelSmoothing(Width , Height , Depth, smooth);
             smoother.Init(graphic);
             var data_sm = smoother.Smooth(data);
-            //smoother.Dispose();
+            smoother.ReleaseBuffers();   // 2 буфера размером с объём; программу не удаляем (как и раньше)
             data_voxels = data_sm;
             
 
@@ -749,55 +881,9 @@ namespace opengl3
 
             Console.WriteLine($"Dispatch groups: {groupsX} x {groupsY} x {groupsZ}");
 
-            // --- Первый проход ---
-            Gl.Uniform1(passLoc, 0);
-            Gl.DispatchCompute((uint)groupsX, (uint)groupsY, (uint)groupsZ);
-            Gl.MemoryBarrier(MemoryBarrierMask.AtomicCounterBarrierBit | MemoryBarrierMask.ShaderStorageBarrierBit);
-
-
-            Gl.MemoryBarrier(MemoryBarrierMask.AtomicCounterBarrierBit | MemoryBarrierMask.ShaderStorageBarrierBit);
-            zero = 0;
-            Gl.BindBuffer(BufferTarget.ShaderStorageBuffer, vertexCounterSSBO);
-            Gl.BufferSubData(BufferTarget.ShaderStorageBuffer, IntPtr.Zero, sizeof(uint), zero);
-            Gl.BindBuffer(BufferTarget.ShaderStorageBuffer, indexCounterSSBO);
-            Gl.BufferSubData(BufferTarget.ShaderStorageBuffer, IntPtr.Zero, sizeof(uint), zero);
-            Gl.BindBuffer(BufferTarget.ShaderStorageBuffer, 0);
-
-
-            // --- Второй проход ---
-            Gl.Uniform1(passLoc, 1);
-            Gl.DispatchCompute((uint)groupsX, (uint)groupsY, (uint)groupsZ);
-            Gl.MemoryBarrier(MemoryBarrierMask.ShaderStorageBarrierBit);
-
-            uint vertexCount = 0;
-            uint indexCount = 0;
-
-            Gl.BindBuffer(BufferTarget.ShaderStorageBuffer, vertexCounterSSBO);
-            var ptr = Gl.MapBuffer(BufferTarget.ShaderStorageBuffer, BufferAccess.ReadOnly);
-            if (ptr != IntPtr.Zero)
-            {
-                vertexCount = Marshal.PtrToStructure<uint>(ptr);
-                Gl.UnmapBuffer(BufferTarget.ShaderStorageBuffer);
-                Console.WriteLine($"Final vertexCount = {vertexCount}");
-            }
-            else
-            {
-                Console.WriteLine("Failed to map vertex counter final");
-            }
-
-            Gl.BindBuffer(BufferTarget.ShaderStorageBuffer, indexCounterSSBO);
-            ptr = Gl.MapBuffer(BufferTarget.ShaderStorageBuffer, BufferAccess.ReadOnly);
-            if (ptr != IntPtr.Zero)
-            {
-                indexCount = Marshal.PtrToStructure<uint>(ptr);
-                Gl.UnmapBuffer(BufferTarget.ShaderStorageBuffer);
-                Console.WriteLine($"Final indexCount = {indexCount}");
-            }
-            else
-            {
-                Console.WriteLine("Failed to map index counter final");
-            }
-            Gl.BindBuffer(BufferTarget.ShaderStorageBuffer, 0);
+            uint vertexCount, indexCount;
+            RunTwoPasses(passLoc, groupsX, groupsY, groupsZ, out vertexCount, out indexCount);
+            IntPtr ptr;
 
 
             // 8. Чтение вершин (как float[])
@@ -866,6 +952,7 @@ namespace opengl3
                 normals[3 * i] = normal.X; normals[3 * i + 1] = normal.Y; normals[3 * i + 2] = normal.Z;
                 normals[3*i] = normal.X; normals[3 * i + 1] = normal.Y; normals[3 * i + 2] = normal.Z;
             }
+            ReleaseOutputBuffers();
             var ret = new List<float[]>();
             ret.Add(mesh);
             ret.Add(normals);
@@ -930,53 +1017,9 @@ namespace opengl3
 
             Console.WriteLine($"Dispatch groups: {groupsX} x {groupsY} x {groupsZ}");
 
-            // --- Первый проход ---
-            Gl.Uniform1(passLoc, 0);
-            Gl.DispatchCompute((uint)groupsX, (uint)groupsY, (uint)groupsZ);
-            Gl.MemoryBarrier(MemoryBarrierMask.AtomicCounterBarrierBit | MemoryBarrierMask.ShaderStorageBarrierBit);
-
-            zero = 0;
-            Gl.BindBuffer(BufferTarget.ShaderStorageBuffer, vertexCounterSSBO);
-            Gl.BufferSubData(BufferTarget.ShaderStorageBuffer, IntPtr.Zero, sizeof(uint), zero);
-            Gl.BindBuffer(BufferTarget.ShaderStorageBuffer, indexCounterSSBO);
-            Gl.BufferSubData(BufferTarget.ShaderStorageBuffer, IntPtr.Zero, sizeof(uint), zero);
-            Gl.BindBuffer(BufferTarget.ShaderStorageBuffer, 0);
-
-
-            // --- Второй проход ---
-            Gl.Uniform1(passLoc, 1);
-            Gl.DispatchCompute((uint)groupsX, (uint)groupsY, (uint)groupsZ);
-            Gl.MemoryBarrier(MemoryBarrierMask.ShaderStorageBarrierBit);
-
-            uint vertexCount = 0;
-            uint indexCount = 0;
-
-            Gl.BindBuffer(BufferTarget.ShaderStorageBuffer, vertexCounterSSBO);
-            var ptr = Gl.MapBuffer(BufferTarget.ShaderStorageBuffer, BufferAccess.ReadOnly);
-            if (ptr != IntPtr.Zero)
-            {
-                vertexCount = Marshal.PtrToStructure<uint>(ptr);
-                Gl.UnmapBuffer(BufferTarget.ShaderStorageBuffer);
-                Console.WriteLine($"Final vertexCount = {vertexCount}");
-            }
-            else
-            {
-                Console.WriteLine("Failed to map vertex counter final");
-            }
-
-            Gl.BindBuffer(BufferTarget.ShaderStorageBuffer, indexCounterSSBO);
-            ptr = Gl.MapBuffer(BufferTarget.ShaderStorageBuffer, BufferAccess.ReadOnly);
-            if (ptr != IntPtr.Zero)
-            {
-                indexCount = Marshal.PtrToStructure<uint>(ptr);
-                Gl.UnmapBuffer(BufferTarget.ShaderStorageBuffer);
-                Console.WriteLine($"Final indexCount = {indexCount}");
-            }
-            else
-            {
-                Console.WriteLine("Failed to map index counter final");
-            }
-            Gl.BindBuffer(BufferTarget.ShaderStorageBuffer, 0);
+            uint vertexCount, indexCount;
+            RunTwoPasses(passLoc, groupsX, groupsY, groupsZ, out vertexCount, out indexCount);
+            IntPtr ptr;
 
 
             // 8. Чтение вершин (как float[])
@@ -1061,6 +1104,7 @@ namespace opengl3
             var ret = new List<float[]>();
             ret.Add(mesh);
             ret.Add(normals);
+            ReleaseOutputBuffers();
             GC.Collect();
             return ret;
         }
@@ -1341,6 +1385,13 @@ namespace opengl3
             //------------------------------------------------------------------
 
             return uint_outputVoxels;
+        }
+
+        /// <summary>освободить буферы видеопамяти (программа остаётся)</summary>
+        public void ReleaseBuffers()
+        {
+            Gl.DeleteBuffers(_ssboInput, _ssboOutput, _ssboParams);
+            _ssboInput = _ssboOutput = _ssboParams = 0;
         }
 
         // Освобождение ресурсов
