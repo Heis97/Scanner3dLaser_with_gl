@@ -11290,17 +11290,34 @@ namespace opengl3
             if (navig_system.model.orig_model == null) navig_system.model.generate_mesh(false);
             var res = navig_system.registr_model_by_ct_marker(navig_tools_json, navig_ct_marker_ind);
             if (res.error != null) { MessageBox.Show("Маркер на КТ не найден: " + res.error); return; }
+            navig_remove_targets_gl();
+            navig_system.targets.Clear();
+            navig_system.add_marker_axes_targets(40);              // оси маркера: X красная, Y зелёная, Z синяя
+            var msg = "Маркер найден: сфер " + res.spheres.Count + ", СКО совмещения " + Math.Round(res.rms_mm, 3) + " мм";
             if (add_test_targets)
             {
-                navig_remove_targets_gl();
-                navig_system.add_targets_ct_marker(50, true);
-                for (int i = 0; i < navig_system.targets.Count; i++) navig_system.targets[i].update_model = true;
-                navig_rebuild_targets_tree();
+                // цели по отверстиям тестовой модели (STL совмещается с КТ по центрам сфер)
+                if (navig_system.registr_cad_test_model())
+                {
+                    navig_system.add_targets_test_model(navig_test_all_holes);
+                    msg += "\nSTL тестовой модели совмещён, СКО " + Math.Round(navig_system.cad_rms_mm, 3) + " мм";
+                }
+                else msg += "\nSTL тестовой модели совместить не удалось";
             }
-            var msg = "Маркер найден: сфер " + res.spheres.Count + ", СКО совмещения " + Math.Round(res.rms_mm, 3) + " мм";
+            for (int i = 0; i < navig_system.targets.Count; i++) navig_system.targets[i].update_model = true;
+            navig_rebuild_targets_tree();
             Console.WriteLine(msg);
             MessageBox.Show(msg);
         }
+
+        bool navig_test_all_holes = false;                 // true - ещё 6 мелких отверстий (d2 и d1.6)
+
+        /// <summary>цели в базе робота - в консоль (нужны: регистрация, видимый маркер, hand-eye робота)</summary>
+        void navig_targets_print_robot()
+        {
+            navig_system.print_targets_in_robot_base();
+        }
+        private void button_navig_targets_robot_Click(object sender, EventArgs e) { navig_targets_print_robot(); }
 
         void navig_targets_save()
         {

@@ -793,6 +793,9 @@ namespace opengl3
             this.timer2 = new System.Windows.Forms.Timer(this.components);
             this.contextMenuStrip1 = new System.Windows.Forms.ContextMenuStrip(this.components);
             this.timer_navig_processing = new System.Windows.Forms.Timer(this.components);
+            this.button_navig_targets_save = new System.Windows.Forms.Button();
+            this.button_navig_targets_load = new System.Windows.Forms.Button();
+            this.button_navig_targets_robot = new System.Windows.Forms.Button();
             this.tabCalibMonit.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)(this.trackBar27)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.trackBar28)).BeginInit();
@@ -8641,14 +8644,17 @@ namespace opengl3
             // 
             // tabPage_navig_target
             // 
+            this.tabPage_navig_target.Controls.Add(this.button_navig_targets_robot);
+            this.tabPage_navig_target.Controls.Add(this.button_navig_targets_load);
+            this.tabPage_navig_target.Controls.Add(this.button_navig_targets_save);
             this.tabPage_navig_target.Controls.Add(this.treeView_navig_targets);
             this.tabPage_navig_target.Controls.Add(this.propertyGrid_navig_target);
             this.tabPage_navig_target.Controls.Add(this.button_del_navig_target);
             this.tabPage_navig_target.Controls.Add(this.button_add_navig_target);
-            this.tabPage_navig_target.Location = new System.Drawing.Point(4, 22);
+            this.tabPage_navig_target.Location = new System.Drawing.Point(4, 25);
             this.tabPage_navig_target.Name = "tabPage_navig_target";
             this.tabPage_navig_target.Padding = new System.Windows.Forms.Padding(3);
-            this.tabPage_navig_target.Size = new System.Drawing.Size(561, 426);
+            this.tabPage_navig_target.Size = new System.Drawing.Size(561, 423);
             this.tabPage_navig_target.TabIndex = 1;
             this.tabPage_navig_target.Text = "Установка целевых точек";
             this.tabPage_navig_target.UseVisualStyleBackColor = true;
@@ -9270,6 +9276,36 @@ namespace opengl3
             // 
             this.timer_navig_processing.Interval = 10;
             this.timer_navig_processing.Tick += new System.EventHandler(this.timer_navig_processing_Tick);
+            // 
+            // button_navig_targets_save
+            // 
+            this.button_navig_targets_save.Location = new System.Drawing.Point(6, 181);
+            this.button_navig_targets_save.Name = "button_navig_targets_save";
+            this.button_navig_targets_save.Size = new System.Drawing.Size(119, 34);
+            this.button_navig_targets_save.TabIndex = 151;
+            this.button_navig_targets_save.Text = "Сохранить цели";
+            this.button_navig_targets_save.UseVisualStyleBackColor = true;
+            this.button_navig_targets_save.Click += new System.EventHandler(this.button_navig_targets_save_Click);
+            // 
+            // button_navig_targets_load
+            // 
+            this.button_navig_targets_load.Location = new System.Drawing.Point(6, 221);
+            this.button_navig_targets_load.Name = "button_navig_targets_load";
+            this.button_navig_targets_load.Size = new System.Drawing.Size(119, 34);
+            this.button_navig_targets_load.TabIndex = 152;
+            this.button_navig_targets_load.Text = "Загрузить цели";
+            this.button_navig_targets_load.UseVisualStyleBackColor = true;
+            this.button_navig_targets_load.Click += new System.EventHandler(this.button_navig_targets_load_Click);
+            // 
+            // button_navig_targets_robot
+            // 
+            this.button_navig_targets_robot.Location = new System.Drawing.Point(6, 358);
+            this.button_navig_targets_robot.Name = "button_navig_targets_robot";
+            this.button_navig_targets_robot.Size = new System.Drawing.Size(119, 34);
+            this.button_navig_targets_robot.TabIndex = 153;
+            this.button_navig_targets_robot.Text = "В ЛСК робота";
+            this.button_navig_targets_robot.UseVisualStyleBackColor = true;
+            this.button_navig_targets_robot.Click += new System.EventHandler(this.button_navig_targets_robot_Click);
             // 
             // MainScanningForm
             // 
@@ -10214,6 +10250,9 @@ namespace opengl3
         private System.Windows.Forms.TextBox textBox_navig_robot_servo_speed;
         private System.Windows.Forms.Button button_robot_navig_servo_speed_set;
         private System.Windows.Forms.Button button_navig_ct_marker;
+        private System.Windows.Forms.Button button_navig_targets_load;
+        private System.Windows.Forms.Button button_navig_targets_save;
+        private System.Windows.Forms.Button button_navig_targets_robot;
     }
 }
 

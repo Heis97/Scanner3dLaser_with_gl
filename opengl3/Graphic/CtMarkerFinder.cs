@@ -98,7 +98,22 @@ namespace opengl3
                 res.error = "найдено сфер " + res.spheres.Count + ", а у инструмента точек " + ref_points.Length;
                 return res;
             }
+            return MatchSpheres(res.spheres, ref_points);
+        }
 
+        /// <summary>
+        /// сопоставить уже найденные сферы с эталонными точками (точки инструмента или центры сфер из CAD)
+        /// и найти матрицу "эталон -> модель"
+        /// </summary>
+        public static Result MatchSpheres(List<Sphere> spheres, double[][] ref_points)
+        {
+            var res = new Result();
+            res.spheres = spheres;
+            if (spheres == null || ref_points == null || spheres.Count < ref_points.Length || ref_points.Length < 3)
+            {
+                res.error = "сфер мало для сопоставления";
+                return res;
+            }
             int n = ref_points.Length;
             var found = new double[res.spheres.Count][];
             for (int i = 0; i < found.Length; i++) found[i] = new[] { res.spheres[i].center.x, res.spheres[i].center.y, res.spheres[i].center.z };

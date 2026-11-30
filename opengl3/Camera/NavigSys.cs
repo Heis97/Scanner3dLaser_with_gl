@@ -2810,6 +2810,7 @@ namespace opengl3
 
             res = CtMarkerFinder.FindMarker(model.orig_model, model.ctSliceFull.pix_xy, model.M_self, ref_ps);
             ct_marker_result = res;
+            cad_in_model = null;
             if (res.error != null) { Console.WriteLine("registr_model_by_ct_marker: " + res.error); return res; }
 
             // matrix_tcp: модель -> система маркера (matrix_model_to_camera1 = matrix_frame * matrix_tcp)
@@ -2900,21 +2901,37 @@ namespace opengl3
             public double c { get; set; }
             public double d { get; set; }
             public double l { get; set; }
+            public double[] m_marker { get; set; }
         }
 
-        /// <summary>сохранить цели (координаты - в системе модели КТ) в json</summary>
+        /// <summary>
+        /// сохранить цели в json. x..c - в системе модели КТ; m_marker - поза цели относительно маркера
+        /// (если маркер найден на КТ): по ней цели восстанавливаются, даже если КТ перезагружена или обрезана иначе.
+        /// Оси маркера (axis_marker_*) не сохраняются.
+        /// </summary>
         public void save_targets(string path)
         {
             var list = new List<NavigTargetDto>();
+            Matrix<double> model_in_marker = null;
+            if (ct_marker_result != null && ct_marker_result.marker_in_model != null)
+                model_in_marker = UtilOpenCV.inv(ct_marker_result.marker_in_model);
             if (targets != null)
                 foreach (var t in targets)
-                    list.Add(new NavigTargetDto { name = t.name, color = t.color, x = t.x, y = t.y, z = t.z, a = t.a, b = t.b, c = t.c, d = t.d, l = t.l });
+                {
+                    if (t.name != null && t.name.StartsWith(axis_marker_prefix)) continue;
+                    var dto = new NavigTargetDto { name = t.name, color = t.color, x = t.x, y = t.y, z = t.z, a = t.a, b = t.b, c = t.c, d = t.d, l = t.l };
+                    if (model_in_marker != null) dto.m_marker = matr_to_arr(model_in_marker * t.M_self);
+                    list.Add(dto);
+                }
             var json = Newtonsoft.Json.JsonConvert.SerializeObject(new { targets = list }, Newtonsoft.Json.Formatting.Indented);
             System.IO.File.WriteAllText(path, json);
             Console.WriteLine("save_targets: " + list.Count + " -> " + path);
         }
 
-        /// <summary>загрузить цели из json (append = false - заменить текущие)</summary>
+        /// <summary>
+        /// загрузить цели из json (append = false - заменить текущие).
+        /// Если маркер найден на КТ и в файле есть m_marker - цели ставятся относительно маркера, иначе - по x..c модели.
+        /// </summary>
         public List<NavigTarget> load_targets(string path, bool append = false)
         {
             var loaded = new List<NavigTarget>();
@@ -2922,6 +2939,8 @@ namespace opengl3
             var root = Newtonsoft.Json.Linq.JObject.Parse(System.IO.File.ReadAllText(path));
             var arr = root["targets"] as Newtonsoft.Json.Linq.JArray;
             if (arr == null) return loaded;
+            var marker_in_model = ct_marker_result?.marker_in_model;
+            int by_marker = 0;
             foreach (var j in arr)
             {
                 var dto = j.ToObject<NavigTargetDto>();
@@ -2929,6 +2948,11 @@ namespace opengl3
                 t.name = dto.name;
                 if (dto.color != null && dto.color.Length == 3) t.color = dto.color;
                 t.x = dto.x; t.y = dto.y; t.z = dto.z; t.a = dto.a; t.b = dto.b; t.c = dto.c; t.d = dto.d; t.l = dto.l;
+                if (marker_in_model != null && dto.m_marker != null && dto.m_marker.Length == 16)
+                {
+                    set_target_pose(t, marker_in_model * arr_to_matr(dto.m_marker));
+                    by_marker++;
+                }
                 t.update_intrisic_param();
                 t.M_obj_to_camera1 = matrix_model_to_camera1;
                 t.create_model = true;
@@ -2938,8 +2962,150 @@ namespace opengl3
             if (targets == null) targets = new List<NavigTarget>();
             if (!append) targets.Clear();
             targets.AddRange(loaded);
-            Console.WriteLine("load_targets: " + loaded.Count + " <- " + path);
+            Console.WriteLine("load_targets: " + loaded.Count + " <- " + path + " (относительно маркера: " + by_marker + ")");
             return loaded;
+        }
+
+        static double[] matr_to_arr(Matrix<double> M)
+        {
+            var a = new double[16];
+            for (int r = 0; r < 4; r++) for (int c = 0; c < 4; c++) a[r * 4 + c] = M[r, c];
+            return a;
+        }
+        static Matrix<double> arr_to_matr(double[] a)
+        {
+            var M = new Matrix<double>(4, 4);
+            for (int r = 0; r < 4; r++) for (int c = 0; c < 4; c++) M[r, c] = a[r * 4 + c];
+            return M;
+        }
+
+        /// <summary>поставить цель по матрице в системе модели: начало - позиция, ось Z - направление цели</summary>
+        public static void set_target_pose(NavigTarget t, Matrix<double> M_in_model)
+        {
+            var ang = target_angles_for_dir(new Point3d_GL(M_in_model[0, 2], M_in_model[1, 2], M_in_model[2, 2]));
+            t.x = M_in_model[0, 3]; t.y = M_in_model[1, 3]; t.z = M_in_model[2, 3];
+            t.a = ang.x; t.b = ang.y; t.c = 0;
+            t.update_intrisic_param();
+        }
+
+        /// <summary>поставить цель: точка p (вход) и направление dir в системе модели</summary>
+        public static void set_target_pose(NavigTarget t, Point3d_GL p, Point3d_GL dir)
+        {
+            var ang = target_angles_for_dir(dir);
+            t.x = p.x; t.y = p.y; t.z = p.z;
+            t.a = ang.x; t.b = ang.y; t.c = 0;
+            t.update_intrisic_param();
+        }
+
+        // ================= тестовая модель: CAD (STL) -> модель КТ =================
+        public const string axis_marker_prefix = "axis_marker_";
+        /// <summary>система STL тестовой модели -> система модели КТ (по центрам 5 сфер)</summary>
+        public Matrix<double> cad_in_model;
+        public double cad_rms_mm = -1;
+
+        /// <summary>совместить STL тестовой модели с КТ по найденным сферам (после registr_model_by_ct_marker)</summary>
+        public bool registr_cad_test_model()
+        {
+            if (ct_marker_result == null || ct_marker_result.spheres == null) { Console.WriteLine("registr_cad_test_model: сначала найдите маркер на КТ"); return false; }
+            var r = CtMarkerFinder.MatchSpheres(ct_marker_result.spheres, CtTestModel.SphereCenters);
+            if (r.error != null) { Console.WriteLine("registr_cad_test_model: " + r.error); return false; }
+            cad_in_model = r.marker_in_model;
+            cad_rms_mm = r.rms_mm;
+            Console.WriteLine("registr_cad_test_model: STL -> модель, СКО по сферам " + Math.Round(cad_rms_mm, 3) + " мм");
+            prin.t(cad_in_model);
+            return true;
+        }
+
+        /// <summary>
+        /// цели по отверстиям тестовой модели: начало цели - вход в отверстие, ось - вглубь, L - глубина, D - диаметр.
+        /// all_holes = false - только 2 наклонных и 3 отверстия d5.
+        /// </summary>
+        public List<NavigTarget> add_targets_test_model(bool all_holes = false)
+        {
+            var added = new List<NavigTarget>();
+            if (cad_in_model == null && !registr_cad_test_model()) return added;
+            if (targets == null) targets = new List<NavigTarget>();
+            var M = cad_in_model;
+            var colors = new float[][] {
+                new float[]{1f,0.3f,0.1f}, new float[]{1f,0.8f,0.1f}, new float[]{0.2f,0.9f,0.3f},
+                new float[]{0.2f,0.7f,1f}, new float[]{0.7f,0.3f,1f}, new float[]{1f,0.3f,0.7f} };
+            int k = 0;
+            foreach (var h in CtTestModel.Holes)
+            {
+                if (!h.main && !all_holes) continue;
+                var p0 = M * new Point3d_GL(h.entry[0], h.entry[1], h.entry[2]);
+                var p1 = M * new Point3d_GL(h.end[0], h.end[1], h.end[2]);
+                var dir = p1 - p0;
+                double len = Math.Sqrt(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
+                var t = new NavigTarget();
+                t.name = h.name;
+                t.color = colors[k++ % colors.Length];
+                t.d = h.d;
+                t.l = len;
+                set_target_pose(t, p0, dir);
+                t.M_obj_to_camera1 = matrix_model_to_camera1;
+                t.update_model = true;
+                targets.Add(t);
+                added.Add(t);
+            }
+            Console.WriteLine("add_targets_test_model: целей " + added.Count);
+            return added;
+        }
+
+        /// <summary>оси найденного маркера как 3 цели (X красная, Y зелёная, Z синяя), видны в 3d и на срезах КТ</summary>
+        public List<NavigTarget> add_marker_axes_targets(double len = 40)
+        {
+            var added = new List<NavigTarget>();
+            var Mm = ct_marker_result?.marker_in_model;
+            if (Mm == null) return added;
+            if (targets == null) targets = new List<NavigTarget>();
+            targets.RemoveAll(t => t.name != null && t.name.StartsWith(axis_marker_prefix));
+            var o = new Point3d_GL(Mm[0, 3], Mm[1, 3], Mm[2, 3]);
+            string[] names = { "X", "Y", "Z" };
+            var cols = new float[][] { new float[] { 1, 0, 0 }, new float[] { 0, 1, 0 }, new float[] { 0, 0, 1 } };
+            for (int i = 0; i < 3; i++)
+            {
+                var t = new NavigTarget();
+                t.name = axis_marker_prefix + names[i];
+                t.color = cols[i];
+                t.d = 1.5;
+                t.l = len;
+                set_target_pose(t, o, new Point3d_GL(Mm[0, i], Mm[1, i], Mm[2, i]));
+                t.M_obj_to_camera1 = matrix_model_to_camera1;
+                t.update_model = true;
+                targets.Add(t);
+                added.Add(t);
+            }
+            return added;
+        }
+
+        // ================= цели в системе робота =================
+        /// <summary>
+        /// поза цели в базе робота:  база <- камера <- маркер <- модель КТ <- цель
+        ///   M_target_in_base = inv(M_base_in_world) * matrix_frame(маркер в камере) * matrix_tcp(модель в маркере) * M_self(цель в модели)
+        /// (matrix_model_to_camera1 = matrix_frame * matrix_tcp). null - если нет регистрации или маркер не виден.
+        /// </summary>
+        public Matrix<double> target_in_robot_base(NavigTarget t)
+        {
+            if (!registration_done || robot == null || robot.M_base_in_world == null) return null;
+            if (tools == null || current_model_instrument < 0 || current_model_instrument >= tools.Length || !tools[current_model_instrument].visible) return null;
+            return UtilOpenCV.inv(robot.M_base_in_world) * matrix_model_to_camera1 * t.M_self;
+        }
+
+        /// <summary>вывести в консоль все цели в базе робота: точка входа, точка дна и направление, мм</summary>
+        public void print_targets_in_robot_base()
+        {
+            if (targets == null) return;
+            foreach (var t in targets)
+            {
+                if (t.name != null && t.name.StartsWith(axis_marker_prefix)) continue;
+                var M = target_in_robot_base(t);
+                if (M == null) { Console.WriteLine(t.name + ": нет позы (регистрация / маркер не виден / нет hand-eye)"); continue; }
+                var p0 = new Point3d_GL(M[0, 3], M[1, 3], M[2, 3]);
+                var dz = new Point3d_GL(M[0, 2], M[1, 2], M[2, 2]);
+                var p1 = M * new Point3d_GL(0, 0, t.l);
+                Console.WriteLine(t.name + ": вход " + p0 + "; дно " + p1 + "; ось " + dz);
+            }
         }
 
         public static Mat get_aruco_info(Mat image, ref System.Drawing.PointF[][] points)

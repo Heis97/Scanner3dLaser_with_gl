@@ -137,6 +137,7 @@
     <Compile Include="Camera\NavigSys.cs" />
     <Compile Include="Camera\StereoCamera.cs" />
     <Compile Include="Camera\HandEyeRefine.cs" />
+    <Compile Include="Camera\CtTestModel.cs" />
     <Compile Include="Connection\DeviceArduino.cs" />
     <Compile Include="Connection\DevicesArduino\DeviceMarlin.cs" />
     <Compile Include="Connection\DevicesArduino\LaserLine.cs" />
