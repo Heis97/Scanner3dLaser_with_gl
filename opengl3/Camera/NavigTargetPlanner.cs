@@ -48,7 +48,7 @@ namespace opengl3
         public static double IkTolMm = 0.5, IkTolDeg = 0.5;
 
         /// <summary>инструмент по умолчанию: кончик в 150 мм по оси Z фланца, ось инструмента = ось Z фланца</summary>
-        public const string DefaultToolText = "100; -100; 38; 1.57; 0.78; 0";
+        public const string DefaultToolText = "70.45; -74.15; 5.53; 1.59796; 0.74864; 0";
 
         /// <summary>"x; y; z; rx; ry; rz" (мм, радианы, как RobotFrame RC5) -> матрица инструмента во фланце</summary>
         public static Matrix<double> ParseTool(string text)
