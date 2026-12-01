@@ -3441,7 +3441,211 @@ namespace opengl3
             robot.draw_model_3d(graphic, sceneType, robot_vision);
             model.draw_model_3d(graphic, sceneType, model_vision);
             draw_model_3d(graphic, sceneType, camera_vision);
+            draw_work_zone(graphic, sceneType);
         }
+
+        // ---------------- рабочая зона навигационной системы ----------------
+        /// <summary>границы рабочей зоны по глубине вдоль оси камеры 1, мм</summary>
+        public double zone_near_mm = 300, zone_far_mm = 1200;
+        /// <summary>число сечений зоны при отрисовке</summary>
+        public int zone_slices = 6;
+        /// <summary>показывать рабочую зону (область, которую видят все камеры)</summary>
+        public bool zone_vision = true;
+        string zone_name;
+        double zone_built_near = -1, zone_built_far = -1;
+
+        /// <summary>
+        /// проекционная матрица камеры k (3x4, строки) для точки в системе мира навигации:
+        /// (u*s, v*s, s) = P * (x, y, z, 1). Та же цепочка, что в draw_points: мир -> камера 1 -> камера k.
+        /// </summary>
+        double[][] zone_projection(int k, out double w, out double h)
+        {
+            w = h = 0;
+            var sc = stereo?.stereoCamera;
+            if (sc?.cameraCVs == null || k >= sc.cameraCVs.Length) return null;
+            var cam = sc.cameraCVs[k];
+            var cam0 = sc.cameraCVs[0];
+            if (cam == null || cam0 == null || cam0.matrixSC == null) return null;
+            var K = cam.cameramatrix_opt ?? cam.cameramatrix;
+            if (K == null) return null;
+            Matrix<double> T = cam0.matrixSC;
+            if (k == 1) { if (sc.R_inv == null) return null; T = sc.R_inv * T; }
+            else if (k == 2) { if (sc.R2_inv == null) return null; T = sc.R2_inv * T; }
+            else if (k > 2) return null;
+            w = cam.image_size.Width; h = cam.image_size.Height;
+            if (w <= 0 || h <= 0) return null;
+            var P = new double[3][];
+            for (int r = 0; r < 3; r++)
+            {
+                P[r] = new double[4];
+                for (int c = 0; c < 4; c++)
+                {
+                    double v = 0;
+                    for (int j = 0; j < 3; j++) v += K[r, j] * T[j, c];
+                    P[r][c] = v;
+                }
+            }
+            return P;
+        }
+
+        /// <summary>точка мира навигации (мм) видна всеми камерами и лежит в пределах глубины зоны</summary>
+        public bool in_work_zone(Point3d_GL p)
+        {
+            var sc = stereo?.stereoCamera;
+            if (sc?.cameraCVs == null || sc.cameraCVs[0]?.matrixSC == null) return false;
+            var SC0 = sc.cameraCVs[0].matrixSC;
+            double z0 = SC0[2, 0] * p.x + SC0[2, 1] * p.y + SC0[2, 2] * p.z + SC0[2, 3];
+            if (z0 < zone_near_mm || z0 > zone_far_mm) return false;
+            for (int k = 0; k < sc.cameraCVs.Length; k++)
+            {
+                var P = zone_projection(k, out double w, out double h);
+                if (P == null) continue;
+                double us = P[0][0] * p.x + P[0][1] * p.y + P[0][2] * p.z + P[0][3];
+                double vs = P[1][0] * p.x + P[1][1] * p.y + P[1][2] * p.z + P[1][3];
+                double s = P[2][0] * p.x + P[2][1] * p.y + P[2][2] * p.z + P[2][3];
+                if (s <= 1e-9) return false;
+                double u = us / s, v = vs / s;
+                if (u < 0 || u > w || v < 0 || v > h) return false;
+            }
+            return true;
+        }
+
+        /// <summary>отсечение выпуклого многоугольника полуплоскостью f(p) = a*(x,y,z,1) >= 0</summary>
+        static List<double[]> zone_clip(List<double[]> poly, double[] a)
+        {
+            var res = new List<double[]>();
+            int n = poly.Count;
+            for (int i = 0; i < n; i++)
+            {
+                var p = poly[i];
+                var q = poly[(i + 1) % n];
+                double fp = a[0] * p[0] + a[1] * p[1] + a[2] * p[2] + a[3];
+                double fq = a[0] * q[0] + a[1] * q[1] + a[2] * q[2] + a[3];
+                if (fp >= 0) res.Add(p);
+                if ((fp >= 0) != (fq >= 0))
+                {
+                    double t = fp / (fp - fq);
+                    res.Add(new double[] { p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t });
+                }
+            }
+            return res;
+        }
+
+        /// <summary>сечения рабочей зоны плоскостями, перпендикулярными оси камеры 1 (точки в мире навигации)</summary>
+        public List<List<double[]>> work_zone_slices()
+        {
+            var sc = stereo?.stereoCamera;
+            if (sc?.cameraCVs == null || sc.cameraCVs[0]?.matrixCS == null) return null;
+            var CS0 = sc.cameraCVs[0].matrixCS;
+            // полуплоскости всех камер: 0 <= u <= w, 0 <= v <= h, точка перед камерой
+            var planes = new List<double[]>();
+            for (int k = 0; k < sc.cameraCVs.Length; k++)
+            {
+                var P = zone_projection(k, out double w, out double h);
+                if (P == null) continue;
+                var a = new double[4];
+                for (int c = 0; c < 4; c++) a[c] = P[0][c];
+                planes.Add(a);
+                a = new double[4]; for (int c = 0; c < 4; c++) a[c] = w * P[2][c] - P[0][c]; planes.Add(a);
+                a = new double[4]; for (int c = 0; c < 4; c++) a[c] = P[1][c]; planes.Add(a);
+                a = new double[4]; for (int c = 0; c < 4; c++) a[c] = h * P[2][c] - P[1][c]; planes.Add(a);
+                a = new double[4]; for (int c = 0; c < 4; c++) a[c] = P[2][c]; a[3] -= 1e-6; planes.Add(a);
+            }
+            if (planes.Count == 0) return null;
+            var slices = new List<List<double[]>>();
+            int n = Math.Max(2, zone_slices);
+            for (int i = 0; i < n; i++)
+            {
+                double z = zone_near_mm + (zone_far_mm - zone_near_mm) * i / (n - 1);
+                // большой квадрат на плоскости глубины z камеры 1 -> мир
+                var poly = new List<double[]>();
+                foreach (var xy in new[] { new[] { -1.0, -1.0 }, new[] { 1.0, -1.0 }, new[] { 1.0, 1.0 }, new[] { -1.0, 1.0 } })
+                {
+                    double x = xy[0] * 3 * z, y = xy[1] * 3 * z;
+                    poly.Add(new double[] {
+                        CS0[0, 0] * x + CS0[0, 1] * y + CS0[0, 2] * z + CS0[0, 3],
+                        CS0[1, 0] * x + CS0[1, 1] * y + CS0[1, 2] * z + CS0[1, 3],
+                        CS0[2, 0] * x + CS0[2, 1] * y + CS0[2, 2] * z + CS0[2, 3] });
+                }
+                foreach (var a in planes)
+                {
+                    poly = zone_clip(poly, a);
+                    if (poly.Count < 3) break;
+                }
+                slices.Add(poly.Count >= 3 ? poly : new List<double[]>());
+            }
+            return slices;
+        }
+
+        void draw_work_zone(GraphicGL graphic, SceneType cur_scene)
+        {
+            if (graphic == null) return;
+            if (zone_name == null || zone_built_near != zone_near_mm || zone_built_far != zone_far_mm)
+            {
+                var slices = work_zone_slices();
+                if (slices == null) return;                     // калибровка камер ещё не загружена
+                var lines = new List<Point3d_GL>();
+                Func<double[], Point3d_GL> P3 = pv => new Point3d_GL(pv[0], pv[1], pv[2]);
+                for (int s = 0; s < slices.Count; s++)
+                {
+                    var poly = slices[s];
+                    for (int i = 0; i < poly.Count; i++)
+                    {
+                        lines.Add(P3(poly[i]));
+                        lines.Add(P3(poly[(i + 1) % poly.Count]));
+                    }
+                    // рёбра к следующему сечению: каждая вершина - к ближайшей по направлению от центра
+                    if (s + 1 < slices.Count && poly.Count >= 3 && slices[s + 1].Count >= 3)
+                    {
+                        var nxt = slices[s + 1];
+                        var c0 = zone_center(poly); var c1 = zone_center(nxt);
+                        foreach (var v in poly)
+                        {
+                            double[] d = { v[0] - c0[0], v[1] - c0[1], v[2] - c0[2] };
+                            double best = double.MinValue; double[] bv = null;
+                            foreach (var u in nxt)
+                            {
+                                double[] e = { u[0] - c1[0], u[1] - c1[1], u[2] - c1[2] };
+                                double cs = (d[0] * e[0] + d[1] * e[1] + d[2] * e[2]) /
+                                    (Math.Sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) * Math.Sqrt(e[0] * e[0] + e[1] * e[1] + e[2] * e[2]) + 1e-9);
+                                if (cs > best) { best = cs; bv = u; }
+                            }
+                            if (bv != null) { lines.Add(P3(v)); lines.Add(P3(bv)); }
+                        }
+                    }
+                }
+                if (lines.Count < 2) { Console.WriteLine("рабочая зона: камеры не видят общей области в пределах глубины"); zone_built_near = zone_near_mm; zone_built_far = zone_far_mm; return; }
+                zone_name = graphic.addLineMesh(lines.ToArray(), new Color3d_GL(0.1f, 0.75f, 0.3f), "navig_work_zone", false);
+                zone_built_near = zone_near_mm; zone_built_far = zone_far_mm;
+                var mid = slices[slices.Count / 2];
+                if (mid.Count >= 3)
+                    Console.WriteLine("рабочая зона навигации: глубина " + zone_near_mm + ".." + zone_far_mm + " мм, сечение на " +
+                        Math.Round(zone_near_mm + (zone_far_mm - zone_near_mm) * (slices.Count / 2) / (double)(slices.Count - 1)) +
+                        " мм - " + Math.Round(zone_extent(mid)) + " мм в поперечнике");
+            }
+            if (zone_name == null) return;
+            // в сцене модели всё рисуется в базе робота, в сцене камер - в мире навигации
+            var M = cur_scene == SceneType.camera1 || robot?.M_base_in_world == null
+                ? UtilMatr.eye_matr(4) : UtilOpenCV.inv(robot.M_base_in_world);
+            graphic.buffersGl.setMatrobj(zone_name, 0, UtilMatr.to_matrix(M));
+            graphic.buffersGl.setVisibleobj(zone_name, zone_vision);
+        }
+
+        static double[] zone_center(List<double[]> poly)
+        {
+            var c = new double[3];
+            foreach (var v in poly) for (int i = 0; i < 3; i++) c[i] += v[i] / poly.Count;
+            return c;
+        }
+
+        static double zone_extent(List<double[]> poly)
+        {
+            double m = 0;
+            foreach (var a in poly) foreach (var b in poly)
+                    m = Math.Max(m, Math.Sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2])));
+            return m;
+        }
+
         public void calibrate_navig_tool(string tool_cal_path, int tool_ind)
         {
             //var tool_cal_path_orig = textBox_tool_calibr.Text;
