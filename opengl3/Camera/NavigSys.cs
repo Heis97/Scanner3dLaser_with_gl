@@ -3455,57 +3455,99 @@ namespace opengl3
         double zone_built_near = -1, zone_built_far = -1;
 
         /// <summary>
-        /// проекционная матрица камеры k (3x4, строки) для точки в системе мира навигации:
-        /// (u*s, v*s, s) = P * (x, y, z, 1). Та же цепочка, что в draw_points: мир -> камера 1 -> камера k.
+        /// файл стереокалибровки NavigSysVision (save_stereo: матрица, дисторсия, размер кадра для камер 1 и 2,
+        /// затем R - камера 2 -> камера 1). Мир навигации - система камеры 1. Скопируйте файл из папки
+        /// NavigSysVision рядом с программой (имя - как stereo_file в NavigVision).
         /// </summary>
-        double[][] zone_projection(int k, out double w, out double h)
+        public string zone_stereo_file = "stereo_cam_cal281126_1.txt";
+        class ZoneCam { public double[][] P; public double w, h; }
+        List<ZoneCam> zone_cams;
+        Matrix<double> zone_SC0, zone_CS0;       // мир -> камера 1 и обратно
+        bool zone_warned;
+
+        /// <summary>проекция (u*s, v*s, s) = K * T * (x, y, z, 1), T - мир -> камера</summary>
+        static ZoneCam zone_cam(Matrix<double> K, Matrix<double> T, System.Drawing.Size sz)
         {
-            w = h = 0;
-            var sc = stereo?.stereoCamera;
-            if (sc?.cameraCVs == null || k >= sc.cameraCVs.Length) return null;
-            var cam = sc.cameraCVs[k];
-            var cam0 = sc.cameraCVs[0];
-            if (cam == null || cam0 == null || cam0.matrixSC == null) return null;
-            var K = cam.cameramatrix_opt ?? cam.cameramatrix;
-            if (K == null) return null;
-            Matrix<double> T = cam0.matrixSC;
-            if (k == 1) { if (sc.R_inv == null) return null; T = sc.R_inv * T; }
-            else if (k == 2) { if (sc.R2_inv == null) return null; T = sc.R2_inv * T; }
-            else if (k > 2) return null;
-            w = cam.image_size.Width; h = cam.image_size.Height;
-            if (w <= 0 || h <= 0) return null;
-            var P = new double[3][];
+            var c = new ZoneCam { w = sz.Width, h = sz.Height, P = new double[3][] };
             for (int r = 0; r < 3; r++)
             {
-                P[r] = new double[4];
-                for (int c = 0; c < 4; c++)
+                c.P[r] = new double[4];
+                for (int col = 0; col < 4; col++)
                 {
                     double v = 0;
-                    for (int j = 0; j < 3; j++) v += K[r, j] * T[j, c];
-                    P[r][c] = v;
+                    for (int j = 0; j < 3; j++) v += K[r, j] * T[j, col];
+                    c.P[r][col] = v;
                 }
             }
-            return P;
+            return c;
+        }
+
+        /// <summary>камеры для рабочей зоны: из файла стереокалибровки NavigSysVision, иначе из stereo этой программы</summary>
+        bool zone_load_cams()
+        {
+            if (zone_cams != null) return true;
+            var cams = new List<ZoneCam>();
+            if (System.IO.File.Exists(zone_stereo_file))
+            {
+                object[] s = null;
+                try { s = Settings_loader.load_data(zone_stereo_file); }
+                catch (Exception ex) { Console.WriteLine("рабочая зона: ошибка чтения " + zone_stereo_file + ": " + ex.Message); }
+                if (s != null && s.Length >= 7 && s[0] is Matrix<double> && s[2] is System.Drawing.Size
+                    && s[3] is Matrix<double> && s[5] is System.Drawing.Size && s[6] is Matrix<double>)
+                {
+                    var eye = UtilMatr.eye_matr(4);
+                    var R = (Matrix<double>)s[6];                      // камера 2 -> камера 1
+                    cams.Add(zone_cam((Matrix<double>)s[0], eye, (System.Drawing.Size)s[2]));
+                    cams.Add(zone_cam((Matrix<double>)s[3], UtilOpenCV.inv(R), (System.Drawing.Size)s[5]));
+                    zone_SC0 = eye; zone_CS0 = eye;
+                    Console.WriteLine("рабочая зона: камеры из " + zone_stereo_file);
+                }
+                else if (s != null) Console.WriteLine("рабочая зона: неверный формат " + zone_stereo_file);
+            }
+            var sc = stereo?.stereoCamera;
+            if (cams.Count == 0 && sc?.cameraCVs != null && sc.cameraCVs[0]?.matrixSC != null)
+            {
+                var SC0 = sc.cameraCVs[0].matrixSC;
+                for (int k = 0; k < sc.cameraCVs.Length && k < 3; k++)
+                {
+                    var cam = sc.cameraCVs[k];
+                    var K = cam?.cameramatrix_opt ?? cam?.cameramatrix;
+                    if (K == null || cam.image_size.Width <= 0) continue;
+                    Matrix<double> T = SC0;
+                    if (k == 1) { if (sc.R_inv == null) continue; T = sc.R_inv * SC0; }
+                    if (k == 2) { if (sc.R2_inv == null) continue; T = sc.R2_inv * SC0; }
+                    cams.Add(zone_cam(K, T, cam.image_size));
+                }
+                zone_SC0 = SC0; zone_CS0 = sc.cameraCVs[0].matrixCS;
+            }
+            if (cams.Count == 0 || zone_SC0 == null || zone_CS0 == null)
+            {
+                if (!zone_warned)
+                    Console.WriteLine("рабочая зона: нет калибровки камер - положите " + zone_stereo_file +
+                        " (из папки NavigSysVision) рядом с программой");
+                zone_warned = true;
+                return false;
+            }
+            zone_cams = cams;
+            return true;
         }
 
         /// <summary>точка мира навигации (мм) видна всеми камерами и лежит в пределах глубины зоны</summary>
         public bool in_work_zone(Point3d_GL p)
         {
-            var sc = stereo?.stereoCamera;
-            if (sc?.cameraCVs == null || sc.cameraCVs[0]?.matrixSC == null) return false;
-            var SC0 = sc.cameraCVs[0].matrixSC;
+            if (!zone_load_cams()) return false;
+            var SC0 = zone_SC0;
             double z0 = SC0[2, 0] * p.x + SC0[2, 1] * p.y + SC0[2, 2] * p.z + SC0[2, 3];
             if (z0 < zone_near_mm || z0 > zone_far_mm) return false;
-            for (int k = 0; k < sc.cameraCVs.Length; k++)
+            foreach (var c in zone_cams)
             {
-                var P = zone_projection(k, out double w, out double h);
-                if (P == null) continue;
+                var P = c.P;
                 double us = P[0][0] * p.x + P[0][1] * p.y + P[0][2] * p.z + P[0][3];
                 double vs = P[1][0] * p.x + P[1][1] * p.y + P[1][2] * p.z + P[1][3];
                 double s = P[2][0] * p.x + P[2][1] * p.y + P[2][2] * p.z + P[2][3];
                 if (s <= 1e-9) return false;
                 double u = us / s, v = vs / s;
-                if (u < 0 || u > w || v < 0 || v > h) return false;
+                if (u < 0 || u > c.w || v < 0 || v > c.h) return false;
             }
             return true;
         }
@@ -3534,24 +3576,21 @@ namespace opengl3
         /// <summary>сечения рабочей зоны плоскостями, перпендикулярными оси камеры 1 (точки в мире навигации)</summary>
         public List<List<double[]>> work_zone_slices()
         {
-            var sc = stereo?.stereoCamera;
-            if (sc?.cameraCVs == null || sc.cameraCVs[0]?.matrixCS == null) return null;
-            var CS0 = sc.cameraCVs[0].matrixCS;
+            if (!zone_load_cams()) return null;
+            var CS0 = zone_CS0;
             // полуплоскости всех камер: 0 <= u <= w, 0 <= v <= h, точка перед камерой
             var planes = new List<double[]>();
-            for (int k = 0; k < sc.cameraCVs.Length; k++)
+            foreach (var c in zone_cams)
             {
-                var P = zone_projection(k, out double w, out double h);
-                if (P == null) continue;
+                var P = c.P;
                 var a = new double[4];
-                for (int c = 0; c < 4; c++) a[c] = P[0][c];
+                for (int i = 0; i < 4; i++) a[i] = P[0][i];
                 planes.Add(a);
-                a = new double[4]; for (int c = 0; c < 4; c++) a[c] = w * P[2][c] - P[0][c]; planes.Add(a);
-                a = new double[4]; for (int c = 0; c < 4; c++) a[c] = P[1][c]; planes.Add(a);
-                a = new double[4]; for (int c = 0; c < 4; c++) a[c] = h * P[2][c] - P[1][c]; planes.Add(a);
-                a = new double[4]; for (int c = 0; c < 4; c++) a[c] = P[2][c]; a[3] -= 1e-6; planes.Add(a);
+                a = new double[4]; for (int i = 0; i < 4; i++) a[i] = c.w * P[2][i] - P[0][i]; planes.Add(a);
+                a = new double[4]; for (int i = 0; i < 4; i++) a[i] = P[1][i]; planes.Add(a);
+                a = new double[4]; for (int i = 0; i < 4; i++) a[i] = c.h * P[2][i] - P[1][i]; planes.Add(a);
+                a = new double[4]; for (int i = 0; i < 4; i++) a[i] = P[2][i]; a[3] -= 1e-6; planes.Add(a);
             }
-            if (planes.Count == 0) return null;
             var slices = new List<List<double[]>>();
             int n = Math.Max(2, zone_slices);
             for (int i = 0; i < n; i++)
@@ -3567,9 +3606,9 @@ namespace opengl3
                         CS0[1, 0] * x + CS0[1, 1] * y + CS0[1, 2] * z + CS0[1, 3],
                         CS0[2, 0] * x + CS0[2, 1] * y + CS0[2, 2] * z + CS0[2, 3] });
                 }
-                foreach (var a in planes)
+                foreach (var pl in planes)
                 {
-                    poly = zone_clip(poly, a);
+                    poly = zone_clip(poly, pl);
                     if (poly.Count < 3) break;
                 }
                 slices.Add(poly.Count >= 3 ? poly : new List<double[]>());
