@@ -32,6 +32,11 @@ namespace opengl3
         public double AngAccelDeg = 300;
         /// <summary>скорость реакции, доля от скоростей и ускорений выше (0.01..1)</summary>
         public double SpeedScale = 0.5;
+        /// <summary>
+        /// жёсткий режим: уставка сразу равна цели (без ограничения скорости и ускорения).
+        /// Остаются защиты: проверка обратной кинематики и MaxJointSpeedDeg (скачок сустава - остановка).
+        /// </summary>
+        public bool Direct = false;
         /// <summary>период отправки поз роботу, мс</summary>
         public int PeriodMs = 10;
         /// <summary>предельная скорость сустава, град/с: если для следующей точки нужно больше - остановка</summary>
@@ -208,6 +213,14 @@ namespace opengl3
         // ---------- шаг ограничителя ----------
         void StepLocked(double dt)
         {
+            if (Direct)
+            {
+                Array.Copy(pt, p, 3);
+                R = (double[,])Rt.Clone();
+                Array.Clear(v, 0, 3);
+                Array.Clear(w, 0, 3);
+                return;
+            }
             double s = Math.Min(Math.Max(SpeedScale, 0.01), 1.0);
             double vl = LinSpeed * s, al = LinAccel * s;
             double wl = AngSpeedDeg * Math.PI / 180 * s, wal = AngAccelDeg * Math.PI / 180 * s;

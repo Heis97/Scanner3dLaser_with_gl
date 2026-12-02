@@ -10956,6 +10956,7 @@ namespace opengl3
         System.Windows.Forms.FlowLayoutPanel flow_exec_targets;
         System.Windows.Forms.Label label_exec_status;
         System.Windows.Forms.CheckBox checkBox_exec_track;
+        System.Windows.Forms.CheckBox checkBox_exec_hard;
         System.Windows.Forms.RadioButton radio_exec_show_app, radio_exec_show_tgt;
         TargetPlan exec_plan;                      // последний рассчитанный план (то, что показано на виртуальном роботе)
         NavigTarget exec_target;                   // выбранная цель
@@ -11041,6 +11042,10 @@ namespace opengl3
             checkBox_exec_track = new System.Windows.Forms.CheckBox { Text = "Следить за целью (робот повторяет движение маркера)", Location = new Point(x, y), Size = new Size(500, 24) };
             checkBox_exec_track.CheckedChanged += (s, e) => navig_exec_track_changed();
             tab.Controls.Add(checkBox_exec_track);
+            y += 28;
+            checkBox_exec_hard = new System.Windows.Forms.CheckBox { Text = "Жёсткое слежение (без сглаживания: уставка сразу = цель, остаются только защиты)", Location = new Point(x, y), Size = new Size(600, 24) };
+            checkBox_exec_hard.CheckedChanged += (s, e) => navig_exec_hard_changed();
+            tab.Controls.Add(checkBox_exec_hard);
             y += 34;
             label_exec_status = new System.Windows.Forms.Label { Location = new Point(x, y), Size = new Size(860, 220), Font = new System.Drawing.Font("Consolas", 9F), BorderStyle = System.Windows.Forms.BorderStyle.FixedSingle };
             tab.Controls.Add(label_exec_status);
@@ -11162,6 +11167,7 @@ namespace opengl3
             exec_plan = plan;
             navig_exec_set_tracking(false);
             navig_system.robot.stop_cart_servo();
+            navig_system.robot.send_navig_robot(" direct 0\n");      // переезд по суставам - только со сглаживанием
             navig_system.robot.send_servo_speed((double)num_exec_joint_speed.Value);
             navig_system.robot.send_navig_robot(" pose " + plan.q_approach_str + "\n");
             exec_stage = ExecStage.Approach;
@@ -11236,6 +11242,7 @@ namespace opengl3
             cs.AngAccelDeg = exec_track_ang_accel;
             cs.PeriodMs = 10;
             cs.MaxJointSpeedDeg = 150;
+            navig_exec_apply_hard();
             if (!exec_servo_events)
             {
                 cs.Stopped += msg => { navig_exec_set_tracking(false); navig_exec_status("Робот остановлен: " + msg); };
@@ -11256,11 +11263,31 @@ namespace opengl3
             return exec_ins_from + Math.Sign(len) * s;
         }
 
+        bool exec_hard => checkBox_exec_hard != null && checkBox_exec_hard.Checked;
+
+        /// <summary>жёсткое слежение: без сглаживания в CartesianServo и в ограничителе суставов робота</summary>
+        void navig_exec_apply_hard()
+        {
+            var cs = navig_system.robot.cart_servo;
+            if (cs != null) cs.Direct = exec_hard;
+            if (navig_system.robot.IsConnected) navig_system.robot.send_navig_robot(exec_hard ? " direct 1\n" : " direct 0\n");
+        }
+
+        void navig_exec_hard_changed()
+        {
+            navig_exec_apply_hard();
+            navig_exec_status(exec_hard
+                ? "Жёсткое слежение: уставка сразу равна цели (без сглаживания). Защиты: скачок цели > " + exec_track_max_jump_mm +
+                  " мм - остановка, скорость сустава > 150 град/с - остановка, шаг сустава у робота <= 300 град/с."
+                : "Обычное слежение (со сглаживанием).");
+        }
+
         void navig_exec_stop(string why)
         {
             exec_ins_active = false;
             navig_exec_set_tracking(false);
             navig_system.robot.stop_cart_servo();
+            if (navig_system.robot.IsConnected) navig_system.robot.send_navig_robot(" direct 0\n");
             exec_stage = ExecStage.None;
             navig_exec_status(why);
         }
