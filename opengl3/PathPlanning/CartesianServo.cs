@@ -23,19 +23,19 @@ namespace opengl3
     {
         // ---------- параметры (можно менять во время движения) ----------
         /// <summary>линейная скорость фланца при SpeedScale = 1, мм/с</summary>
-        public double LinSpeed = 50;
+        public double LinSpeed = 150;
         /// <summary>линейное ускорение при SpeedScale = 1, мм/с^2</summary>
-        public double LinAccel = 200;
+        public double LinAccel = 1000;
         /// <summary>угловая скорость при SpeedScale = 1, град/с</summary>
-        public double AngSpeedDeg = 30;
+        public double AngSpeedDeg = 60;
         /// <summary>угловое ускорение при SpeedScale = 1, град/с^2</summary>
-        public double AngAccelDeg = 120;
+        public double AngAccelDeg = 300;
         /// <summary>скорость реакции, доля от скоростей и ускорений выше (0.01..1)</summary>
         public double SpeedScale = 0.5;
         /// <summary>период отправки поз роботу, мс</summary>
-        public int PeriodMs = 20;
+        public int PeriodMs = 10;
         /// <summary>предельная скорость сустава, град/с: если для следующей точки нужно больше - остановка</summary>
-        public double MaxJointSpeedDeg = 60;
+        public double MaxJointSpeedDeg = 150;
         /// <summary>допустимое расхождение решения обратной кинематики с уставкой: мм и градусы</summary>
         public double IkTolMm = 0.5, IkTolDeg = 0.5;
 

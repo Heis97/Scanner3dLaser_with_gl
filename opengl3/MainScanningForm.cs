@@ -10965,6 +10965,13 @@ namespace opengl3
         bool exec_servo_events = false;
         /// <summary>скачок цели за один такт слежения, при котором слежение останавливается (ошибка распознавания), мм</summary>
         double exec_track_max_jump_mm = 20;
+        // ведение (слежение) - быстрое, скорость ввода по оси задаётся отдельно движением уставки вдоль оси
+        /// <summary>пределы CartesianServo при ведении за целью: мм/с, мм/с^2, град/с, град/с^2</summary>
+        public double exec_track_lin_speed = 150, exec_track_lin_accel = 1000, exec_track_ang_speed = 60, exec_track_ang_accel = 300;
+        // ввод/отвод вдоль оси: положение кончика на оси цели (мм от точки входа, + вглубь) меняется со скоростью ввода
+        bool exec_ins_active;
+        double exec_ins_from, exec_ins_to, exec_ins_speed;
+        System.Diagnostics.Stopwatch exec_ins_sw = new System.Diagnostics.Stopwatch();
 
         void navig_exec_build_ui()
         {
@@ -11195,7 +11202,13 @@ namespace opengl3
 
             if (!navig_exec_start_servo()) return;
             exec_stage = stage;
-            var M = stage == ExecStage.Target ? plan.M_flange_target : plan.M_flange_approach;
+            // ввод/отвод: уставка движется вдоль оси от текущего положения кончика со скоростью ввода
+            exec_ins_from = in_target[2, 3];
+            exec_ins_to = stage == ExecStage.Target ? plan.depth_mm : -plan.safe_mm;
+            exec_ins_speed = Math.Max(0.1, (double)num_exec_lin_speed.Value);
+            exec_ins_sw.Restart();
+            exec_ins_active = true;
+            var M = NavigTargetPlanner.FlangeFor(plan.M_target_in_base, inv_tool, plan.theta_deg, exec_ins_from);
             exec_last_track_M = M;
             navig_system.robot.cart_servo.SetTarget(M);
             navig_exec_status((stage == ExecStage.Target ? "Ввод по оси к цели " : "Отвод на точку подхода ") + plan.name +
@@ -11214,11 +11227,15 @@ namespace opengl3
                 }
             }
             var cs = robot.cart_servo;
+            // пределы ведения - для быстрого отклика на движение цели; скорость ввода по оси (num_exec_lin_speed)
+            // задаётся движением уставки вдоль оси (navig_exec_cur_off), а не пределами CartesianServo
             cs.SpeedScale = 1.0;
-            cs.LinSpeed = (double)num_exec_lin_speed.Value;
-            cs.LinAccel = cs.LinSpeed * 4;
-            cs.AngSpeedDeg = 15;
-            cs.AngAccelDeg = 60;
+            cs.LinSpeed = exec_track_lin_speed;
+            cs.LinAccel = exec_track_lin_accel;
+            cs.AngSpeedDeg = exec_track_ang_speed;
+            cs.AngAccelDeg = exec_track_ang_accel;
+            cs.PeriodMs = 10;
+            cs.MaxJointSpeedDeg = 150;
             if (!exec_servo_events)
             {
                 cs.Stopped += msg => { navig_exec_set_tracking(false); navig_exec_status("Робот остановлен: " + msg); };
@@ -11227,8 +11244,21 @@ namespace opengl3
             return true;
         }
 
+        /// <summary>положение кончика на оси цели сейчас (мм от точки входа, + вглубь) с учётом хода ввода</summary>
+        double navig_exec_cur_off()
+        {
+            if (exec_plan == null) return 0;
+            double end = exec_stage == ExecStage.Target ? exec_plan.depth_mm : -exec_plan.safe_mm;
+            if (!exec_ins_active) return end;
+            double len = exec_ins_to - exec_ins_from;
+            double s = exec_ins_speed * exec_ins_sw.Elapsed.TotalSeconds;
+            if (s >= Math.Abs(len)) { exec_ins_active = false; return exec_ins_to; }
+            return exec_ins_from + Math.Sign(len) * s;
+        }
+
         void navig_exec_stop(string why)
         {
+            exec_ins_active = false;
             navig_exec_set_tracking(false);
             navig_system.robot.stop_cart_servo();
             exec_stage = ExecStage.None;
@@ -11259,21 +11289,27 @@ namespace opengl3
         /// <summary>каждый такт навигации: при слежении сдвигаем уставку фланца вслед за целью (свободный угол сохраняется)</summary>
         void navig_exec_track_tick()
         {
-            if (checkBox_exec_track == null || !checkBox_exec_track.Checked || exec_plan == null || exec_target == null) return;
+            bool tracking = checkBox_exec_track != null && checkBox_exec_track.Checked && exec_target != null;
+            if (exec_plan == null || exec_stage == ExecStage.None || (!tracking && !exec_ins_active)) return;
             var cs = navig_system.robot.cart_servo;
-            if (cs == null || !cs.IsRunning) { navig_exec_set_tracking(false); return; }
-            var M_t = navig_system.target_in_robot_base(exec_target);
-            if (M_t == null) return;   // маркер не виден - робот держит последнюю уставку
+            if (cs == null || !cs.IsRunning) { exec_ins_active = false; if (tracking) navig_exec_set_tracking(false); return; }
+            var M_t = exec_plan.M_target_in_base;
+            if (tracking)
+            {
+                var M_seen = navig_system.target_in_robot_base(exec_target);
+                if (M_seen != null) M_t = M_seen;   // маркер не виден - держим последнюю известную позу цели
+            }
             var tool = NavigTargetPlanner.ParseTool(textBox_exec_tool.Text);
             if (tool == null) return;
             var inv_tool = UtilOpenCV.inv(tool);
-            double off = exec_stage == ExecStage.Target ? exec_plan.depth_mm : -exec_plan.safe_mm;
+            bool inserting = exec_ins_active;
+            double off = navig_exec_cur_off();
             var M = NavigTargetPlanner.FlangeFor(M_t, inv_tool, exec_plan.theta_deg, off);
             if (exec_last_track_M != null)
             {
                 var d = navig_exec_dist(M, exec_last_track_M, out double da);
                 if (d > exec_track_max_jump_mm) { navig_exec_stop("Слежение остановлено: цель скачком сдвинулась на " + Math.Round(d, 1) + " мм (ошибка распознавания?)"); return; }
-                if (d < 0.2 && da < 0.2) return;   // мелкий шум не отправляем
+                if (!inserting && d < 0.05 && da < 0.05) return;   // мелкий шум не отправляем
             }
             exec_plan.M_target_in_base = M_t;
             exec_plan.M_flange_approach = NavigTargetPlanner.FlangeFor(M_t, inv_tool, exec_plan.theta_deg, -exec_plan.safe_mm);
