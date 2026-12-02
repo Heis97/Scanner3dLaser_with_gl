@@ -37,6 +37,11 @@ namespace opengl3
         /// Остаются защиты: проверка обратной кинематики и MaxJointSpeedDeg (скачок сустава - остановка).
         /// </summary>
         public bool Direct = false;
+        /// <summary>
+        /// в жёстком режиме: предельный шаг сустава за период, град. Больше - это смена конфигурации или особое
+        /// положение, остановка. Меньшие шаги отправляются как есть: скорость ограничивает робот (servo_direct_vmax).
+        /// </summary>
+        public double DirectMaxStepDeg = 15;
         /// <summary>период отправки поз роботу, мс</summary>
         public int PeriodMs = 10;
         /// <summary>предельная скорость сустава, град/с: если для следующей точки нужно больше - остановка</summary>
@@ -324,7 +329,8 @@ namespace opengl3
             // предельный шаг суставов
             if (q_last != null)
             {
-                double max_step = MaxJointSpeedDeg * Math.PI / 180 * PeriodMs / 1000.0 * 1.5;
+                double max_step = Direct ? DirectMaxStepDeg * Math.PI / 180
+                                         : MaxJointSpeedDeg * Math.PI / 180 * PeriodMs / 1000.0 * 1.5;
                 for (int i = 0; i < 6; i++)
                 {
                     double d = Math.Abs(q[i] - q_last[i]);
