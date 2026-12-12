@@ -11487,6 +11487,7 @@ namespace opengl3
         private void but_load_ct_scan_Click(object sender, EventArgs e)
         {
             navig_system.model.ctSliceFull = DicomSorter.LoadAndSortSlices(textBox_ct_dir_path.Text);
+            navig_update_ct_limits();
         }
         
 
@@ -11774,9 +11775,16 @@ namespace opengl3
 
             navig_system.model = navig_model;
 
-            vScrollBar_axial.Maximum = navig_system.model.ctSliceFull.SlicesAxial_mat.Count;
-            vScrollBar_coronal.Maximum = navig_system.model.ctSliceFull.SlicesCoronal.Count;
-            vScrollBar_sagital.Maximum = navig_system.model.ctSliceFull.SlicesSagital.Count;
+            navig_update_ct_limits();
+        }
+
+        // Границы скроллбаров и слайдеров обрезки по размерам загруженного КТ
+        void navig_update_ct_limits()
+        {
+            var ct = navig_system.model.ctSliceFull;
+            vScrollBar_axial.Maximum = ct.SlicesAxial_mat.Count;
+            vScrollBar_coronal.Maximum = ct.SlicesCoronal.Count;
+            vScrollBar_sagital.Maximum = ct.SlicesSagital.Count;
 
 
             rangeSliderH1_limits_model_w.MinValue = 0;
@@ -11784,9 +11792,13 @@ namespace opengl3
             rangeSliderH2_limits_model_d.MinValue = 0;
 
 
-            rangeSliderH1_limits_model_w.MaxValue = navig_system.model.ctSliceFull.SlicesSagital.Count;
-            rangeSliderVinv_limits_model_h.MaxValue = navig_system.model.ctSliceFull.SlicesCoronal.Count;
-            rangeSliderH2_limits_model_d.MaxValue = (int)(navig_system.model.ctSliceFull.SlicesAxial_mat.Count * navig_system.model.ctSliceFull.axial_koef);
+            rangeSliderH1_limits_model_w.MaxValue = ct.SlicesSagital.Count;
+            rangeSliderVinv_limits_model_h.MaxValue = ct.SlicesCoronal.Count;
+            rangeSliderH2_limits_model_d.MaxValue = (int)(ct.SlicesAxial_mat.Count * ct.axial_koef);
+
+            rangeSliderH1_limits_model_w.Invalidate();
+            rangeSliderVinv_limits_model_h.Invalidate();
+            rangeSliderH2_limits_model_d.Invalidate();
         }
 
         bool navig_tool_trace_enable = false;

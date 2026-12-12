@@ -97,89 +97,96 @@ namespace opengl3
         }
         public static CtSliceFull LoadAndSortSlices(string directoryPath)
         {
-            var slices = new List<CtSliceInfo>();
-            // Загружаем все DICOM файлы из директории
+            // 1. Читаем только заголовки (пиксели не грузим), отбрасываем не-DICOM и файлы без геометрии
             var dicomFiles = Directory.GetFiles(directoryPath);//*.dcm
-            int ind = 0;
-            var pix_xy = 0.1;
-            var pix_z = 0.1;
+            var headers = new List<CtSliceInfo>();
+            var groupKeys = new List<string>();
             foreach (var file in dicomFiles)
             {
+                DicomDataset dataset;
+                try { dataset = DicomFile.Open(file).Dataset; }
+                catch { continue; } // не DICOM (DICOMDIR, txt и т.п.)
 
-                
-                var dicomFile = DicomFile.Open(file);
+                if (!dataset.TryGetValues<double>(DicomTag.ImagePositionPatient, out double[] ipp) ||
+                    !dataset.TryGetValues<double>(DicomTag.ImageOrientationPatient, out double[] iop) ||
+                    ipp.Length < 3 || iop.Length < 6)
+                    continue;
 
-                if (ind == 0 && dicomFile.Dataset.Contains(DicomTag.PixelSpacing))
+                // Обзорные снимки (топограммы / Scout / LOCALIZER) в стек срезов не берём
+                if (dataset.TryGetValues<string>(DicomTag.ImageType, out string[] imageType) &&
+                    imageType.Any(t => t != null && t.ToUpper().Contains("LOCALIZER")))
+                    continue;
+
+                var series = dataset.GetSingleValueOrDefault(DicomTag.SeriesInstanceUID, "");
+                var rows = dataset.GetSingleValueOrDefault<ushort>(DicomTag.Rows, 0);
+                var cols = dataset.GetSingleValueOrDefault<ushort>(DicomTag.Columns, 0);
+                var iopKey = string.Join(";", iop.Take(6).Select(v => Math.Round(v, 3).ToString(System.Globalization.CultureInfo.InvariantCulture)));
+
+                headers.Add(new CtSliceInfo
                 {
-                    var pixelSpacing = dicomFile.Dataset.GetValues<double>(DicomTag.PixelSpacing);
-                    var pixelSpacingX = pixelSpacing[0];
-                    var pixelSpacingY = (pixelSpacing.Length > 1) ? pixelSpacing[1] : pixelSpacing[0];
-                    //Console.WriteLine("Spacing: " + pixelSpacingX + " " + pixelSpacingY);
-                    pix_xy = pixelSpacingX;
-                }
-
-
-                ind++;
-
-                var dataset = dicomFile.Dataset;
-                Mat mat = LoadDicomAndConvertToMat(file);
-
-                // Извлекаем необходимые теги
-                if (dataset.TryGetValues<double>(DicomTag.ImagePositionPatient, out double[] ipp) &&
-                    dataset.TryGetValues<double>(DicomTag.ImageOrientationPatient, out double[] iop))
-                {
-                    slices.Add(new CtSliceInfo
-                    {
-                        Filename = file,
-                        Dataset = dataset,
-                        ImagePositionPatient = ipp,
-                        ImageOrientationPatient = iop,
-                        Image = mat
-                    });
-                }
-                else
-                {
-                    //Console.WriteLine($"Предупреждение: файл {file} не содержит необходимых тегов пространственного положения.");
-                }
+                    Filename = file,
+                    Dataset = dataset,
+                    ImagePositionPatient = ipp,
+                    ImageOrientationPatient = iop,
+                });
+                groupKeys.Add(series + "|" + rows + "x" + cols + "|" + iopKey);
             }
 
-            // Вычисляем нормаль к срезу для всех файлов (предполагаем, что все срезы из одной серии имеют одинаковую ориентацию)
-            //if (!slices.Any()) return slices;
+            if (headers.Count == 0)
+                throw new Exception("В папке " + directoryPath + " не найдено срезов КТ с ImagePositionPatient/ImageOrientationPatient");
 
-            // Векторы направления из тега ImageOrientationPatient
+            // 2. Оставляем одну серию: самую большую группу с одинаковыми UID серии, размером и ориентацией
+            var mainKey = groupKeys.GroupBy(k => k).OrderByDescending(g => g.Count()).First().Key;
+            var slices = new List<CtSliceInfo>();
+            for (int i = 0; i < headers.Count; i++)
+                if (groupKeys[i] == mainKey) slices.Add(headers[i]);
+            if (slices.Count != headers.Count)
+                Console.WriteLine($"DicomSorter: взято {slices.Count} срезов основной серии, отброшено {headers.Count - slices.Count} файлов другой серии/размера/ориентации");
+
+            // Нормаль = cross(rowDir, colDir) (у всех оставшихся срезов ориентация одинаковая)
             double[] rowDir = { slices[0].ImageOrientationPatient[0], slices[0].ImageOrientationPatient[1], slices[0].ImageOrientationPatient[2] };
             double[] colDir = { slices[0].ImageOrientationPatient[3], slices[0].ImageOrientationPatient[4], slices[0].ImageOrientationPatient[5] };
-
-            // Нормаль = cross(rowDir, colDir)
             double[] normal = CrossProduct(rowDir, colDir);
 
-            // Для каждого среза вычисляем проекцию на нормаль
             foreach (var slice in slices)
-            {
                 slice.SliceNormalProjection = DotProduct(slice.ImagePositionPatient, normal);
-            }
 
-            // Сортируем срезы по проекции
             var sortedSlices = slices.OrderBy(s => s.SliceNormalProjection).ToList();
 
-            // Выводим информацию
-           // Console.WriteLine($"\nНайдено {sortedSlices.Count} срезов.");
-            for (int i = 0; i < sortedSlices.Count; i++)
+            // 3. Размер пикселя в плоскости среза
+            var pix_xy = 0.1;
+            if (sortedSlices[0].Dataset.TryGetValues<double>(DicomTag.PixelSpacing, out double[] pixelSpacing) && pixelSpacing.Length > 0 && pixelSpacing[0] > 0)
+                pix_xy = pixelSpacing[0];
+
+            // 4. Шаг между срезами: медиана положительных расстояний (а не только последняя пара)
+            var steps = new List<double>();
+            for (int i = 1; i < sortedSlices.Count; i++)
             {
-               // Console.WriteLine($"Срез {i}: Файл '{Path.GetFileName(sortedSlices[i].Filename)}', Проекция = {sortedSlices[i].SliceNormalProjection:F2} мм");
-                if (i > 0)
-                {
-                    double spacing = sortedSlices[i].SliceNormalProjection - sortedSlices[i - 1].SliceNormalProjection;
-                    //Console.WriteLine($"  Расстояние до предыдущего среза: {spacing:F3} мм");
-                    pix_z = spacing;
-                }
+                double spacing = sortedSlices[i].SliceNormalProjection - sortedSlices[i - 1].SliceNormalProjection;
+                if (spacing > 1e-6) steps.Add(spacing);
             }
+            double pix_z;
+            if (steps.Count > 0)
+            {
+                steps.Sort();
+                pix_z = steps[steps.Count / 2];
+            }
+            else
+            {
+                pix_z = sortedSlices[0].Dataset.GetSingleValueOrDefault(DicomTag.SliceThickness, pix_xy);
+                if (pix_z <= 0) pix_z = pix_xy;
+            }
+            if (steps.Count + 1 < sortedSlices.Count)
+                Console.WriteLine($"DicomSorter: {sortedSlices.Count - steps.Count - 1} срезов с совпадающей позицией");
+
             double size_xy_to_z = pix_z / pix_xy;
 
+            // 5. Грузим пиксели только для отобранных срезов
             var axial_mats = new List<Mat>();
-            for (int i = 0; i < sortedSlices.Count; i++)
+            foreach (var slice in sortedSlices)
             {
-                axial_mats.Add(sortedSlices[i].Image);
+                slice.Image = LoadDicomAndConvertToMat(slice.Filename);
+                axial_mats.Add(slice.Image);
             }
 
             var slices_sec = compCoronalAndSagital(axial_mats, size_xy_to_z);

@@ -27,6 +27,16 @@ public class RangeSliderH : UserControl
 
     public event EventHandler ValuesChanged;
 
+    // Доля значения на шкале 0..1. При MaxValue <= MinValue (пустой диапазон) возвращает 0,
+    // иначе деление на ноль даёт NaN/Infinity -> int.MinValue -> OverflowException в GDI+
+    private double Frac(int value)
+    {
+        int range = MaxValue - MinValue;
+        if (range <= 0) return 0;
+        double t = (double)(value - MinValue) / range;
+        return t < 0 ? 0 : (t > 1 ? 1 : t);
+    }
+
     public RangeSliderH()
     {
         DoubleBuffered = true;
@@ -47,14 +57,14 @@ public class RangeSliderH : UserControl
         int lineWidth = Width - thumbWidth;
 
         // Позиции ползунков (в пикселях)
-        int lowerX = (int)((double)(LowerValue - MinValue) / (MaxValue - MinValue) * lineWidth);
-        int upperX = (int)((double)(UpperValue - MinValue) / (MaxValue - MinValue) * lineWidth) + thumbWidth / 2;
+        int lowerX = (int)(Frac(LowerValue) * lineWidth);
+        int upperX = (int)(Frac(UpperValue) * lineWidth) + thumbWidth / 2;
 
         // Рисуем фоновую линию
         g.FillRectangle(Brushes.LightGray, 0, lineY, Width, 4);
 
         // Рисуем активную линию между ползунками
-        g.FillRectangle(Brushes.DodgerBlue, lowerX + thumbWidth / 2, lineY, upperX - lowerX, 4);
+        g.FillRectangle(Brushes.DodgerBlue, lowerX + thumbWidth / 2, lineY, Math.Max(0, upperX - lowerX), 4);
 
         // Рисуем ползунки
         g.FillRectangle(Brushes.Gray, lowerX, 0, thumbWidth, thumbHeight);
@@ -68,8 +78,8 @@ public class RangeSliderH : UserControl
         int thumbWidth = 12;
         int lineWidth = Width - thumbWidth;
 
-        int lowerX = (int)((double)(LowerValue - MinValue) / (MaxValue - MinValue) * lineWidth);
-        int upperX = (int)((double)(UpperValue - MinValue) / (MaxValue - MinValue) * lineWidth) + thumbWidth / 2;
+        int lowerX = (int)(Frac(LowerValue) * lineWidth);
+        int upperX = (int)(Frac(UpperValue) * lineWidth) + thumbWidth / 2;
 
         // Определяем, за какой ползунок потянул пользователь
         if (e.X >= lowerX && e.X <= lowerX + thumbWidth)
@@ -146,6 +156,16 @@ public class RangeSliderV : UserControl
 
     public event EventHandler ValuesChanged;
 
+    // Доля значения на шкале 0..1. При MaxValue <= MinValue (пустой диапазон) возвращает 0,
+    // иначе деление на ноль даёт NaN/Infinity -> int.MinValue -> OverflowException в GDI+
+    private double Frac(int value)
+    {
+        int range = MaxValue - MinValue;
+        if (range <= 0) return 0;
+        double t = (double)(value - MinValue) / range;
+        return t < 0 ? 0 : (t > 1 ? 1 : t);
+    }
+
     public RangeSliderV()
     {
         DoubleBuffered = true;
@@ -166,8 +186,8 @@ public class RangeSliderV : UserControl
         int lineHeight = Height - thumbHeight;
 
         // Вычисляем Y-координаты ползунков (верхний = LowerValue, нижний = UpperValue)
-        int lowerY = (int)((double)(MaxValue - LowerValue) / (MaxValue - MinValue) * lineHeight);
-        int upperY = (int)((double)(MaxValue - UpperValue) / (MaxValue - MinValue) * lineHeight) + thumbHeight / 2;
+        int lowerY = (int)((1 - Frac(LowerValue)) * lineHeight);
+        int upperY = (int)((1 - Frac(UpperValue)) * lineHeight) + thumbHeight / 2;
 
         // Фоновая линия
         g.FillRectangle(Brushes.LightGray, lineX, 0, 4, Height);
@@ -188,8 +208,8 @@ public class RangeSliderV : UserControl
         int thumbHeight = 12;
 
         int lineHeight = Height - thumbHeight;
-        int lowerY = (int)((double)(MaxValue - LowerValue) / (MaxValue - MinValue) * lineHeight);
-        int upperY = (int)((double)(MaxValue - UpperValue) / (MaxValue - MinValue) * lineHeight) + thumbHeight / 2;
+        int lowerY = (int)((1 - Frac(LowerValue)) * lineHeight);
+        int upperY = (int)((1 - Frac(UpperValue)) * lineHeight) + thumbHeight / 2;
 
         if (e.Y >= lowerY && e.Y <= lowerY + thumbHeight)
             draggingLower = true;
@@ -261,6 +281,16 @@ public class RangeSliderVinv : UserControl
 
     public event EventHandler ValuesChanged;
 
+    // Доля значения на шкале 0..1. При MaxValue <= MinValue (пустой диапазон) возвращает 0,
+    // иначе деление на ноль даёт NaN/Infinity -> int.MinValue -> OverflowException в GDI+
+    private double Frac(int value)
+    {
+        int range = MaxValue - MinValue;
+        if (range <= 0) return 0;
+        double t = (double)(value - MinValue) / range;
+        return t < 0 ? 0 : (t > 1 ? 1 : t);
+    }
+
     public RangeSliderVinv()
     {
         DoubleBuffered = true;
@@ -280,8 +310,8 @@ public class RangeSliderVinv : UserControl
         int lineHeight = Height - thumbHeight;
 
         // Вычисляем Y-координаты ползунков (сверху – меньшее значение, снизу – большее)
-        int lowerY = (int)((double)(LowerValue - MinValue) / (MaxValue - MinValue) * lineHeight);
-        int upperY = (int)((double)(UpperValue - MinValue) / (MaxValue - MinValue) * lineHeight);
+        int lowerY = (int)(Frac(LowerValue) * lineHeight);
+        int upperY = (int)(Frac(UpperValue) * lineHeight);
 
         // Фоновая линия
         g.FillRectangle(Brushes.LightGray, lineX, 0, 4, Height);
@@ -304,8 +334,8 @@ public class RangeSliderVinv : UserControl
         int thumbHeight = 12;
         int lineHeight = Height - thumbHeight;
 
-        int lowerY = (int)((double)(LowerValue - MinValue) / (MaxValue - MinValue) * lineHeight);
-        int upperY = (int)((double)(UpperValue - MinValue) / (MaxValue - MinValue) * lineHeight);
+        int lowerY = (int)(Frac(LowerValue) * lineHeight);
+        int upperY = (int)(Frac(UpperValue) * lineHeight);
 
         if (e.Y >= lowerY && e.Y <= lowerY + thumbHeight)
             draggingLower = true;
