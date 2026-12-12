@@ -11767,7 +11767,7 @@ namespace opengl3
 
             //ct_info = DicomSorter.LoadAndSortSlices(@"C:\Users\Insitu\Downloads\21_spine_trauma_dicom_free\1_compress_fract_typical_ct\31378\3");
             Console.WriteLine("navig_model");
-            var navig_model = new NavigModel("dicom_series_mask_marker6c");
+            var navig_model = new NavigModel("dicom_series_mask 30-06-2026");
             Console.WriteLine("load_done");
             double h_reg_p = 43;
             navig_model.registr_ps = new Point3d_GL[] { new Point3d_GL(9,9, h_reg_p), new Point3d_GL(31, 9, h_reg_p), new Point3d_GL(31, 61, h_reg_p), new Point3d_GL(9, 61, h_reg_p) };

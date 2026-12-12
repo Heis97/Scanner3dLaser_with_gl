@@ -245,7 +245,11 @@ namespace opengl3
                 }
 
                 var mat_data = ByteArrayToMat(data_sagital_slice);
-                CvInvoke.Resize(mat_data, mat_data, new Size((int)(mat_data.Width * size_xy_to_z), mat_data.Height));
+                if(size_xy_to_z>0)
+                {
+                    CvInvoke.Resize(mat_data, mat_data, new Size((int)(mat_data.Width * size_xy_to_z), mat_data.Height));
+                }
+                
                 data_sagital.Add(mat_data);
 
                 //data_sagital.Add(ByteArrayToMat(data_sagital_slice));
@@ -265,7 +269,7 @@ namespace opengl3
                     }
                 }
                 var mat_data = ByteArrayToMat(data_coronal_slice);
-                CvInvoke.Resize(mat_data, mat_data, new Size((int)(mat_data.Width * size_xy_to_z), mat_data.Height));
+                if(size_xy_to_z>0) CvInvoke.Resize(mat_data, mat_data, new Size((int)(mat_data.Width * size_xy_to_z), mat_data.Height));
                 data_coronal.Add(mat_data);
             }
 
