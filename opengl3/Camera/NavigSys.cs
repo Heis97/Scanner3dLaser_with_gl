@@ -526,6 +526,12 @@ namespace opengl3
 
         public Matrix<double> M_base_in_world = UtilMatr.eye_matr(4) ;
         public Matrix<double> M_world_in_base = UtilMatr.eye_matr(4);
+        /// <summary>база робота в системе камер из hand-eye (постоянная, на момент калибровки); M_base_in_world при живой базе меняется</summary>
+        public Matrix<double> M_base_in_world_static;
+        /// <summary>фланец в системе маркера на фланце (hand-eye [0]); постоянна, пока маркер не переставляли</summary>
+        public Matrix<double> M_flange_in_marker;
+        /// <summary>живая база по маркеру на фланце; сюда же пишется история поз робота с отметками времени</summary>
+        public LiveRobotBase live_base;
         
         public int cur_turn = 0;
 
@@ -538,6 +544,10 @@ namespace opengl3
             //Interlocked.Increment(ref _messageCounter);
             if (message != null)
             {
+                // время приёма - сразу, до разбора: по нему углы сопоставляются с кадрами камер
+                long ticks = System.Diagnostics.Stopwatch.GetTimestamp();
+                var q = parse_last_pose_invariant(message);
+                if (q != null) live_base?.AddRobotPose(ticks, q);
                 _currentFrame = message;
                 FrameUpdated?.Invoke(message);
 
@@ -715,6 +725,33 @@ namespace opengl3
             if (M == null) return;
             if (M_tool_in_flange != null) M = M * M_tool_in_flange;
             graphic.buffersGl.setMatrobj(name, 0, UtilMatr.to_matrix(base_m * M));
+        }
+
+        /// <summary>
+        /// фланец в базе по углам в градусах - ровно так же, как в handeye_calibr_navig_frames
+        /// (new RobotFrame(new Pose(q, false), robotType).getMatrix()), чтобы живая база была согласована с X из hand-eye
+        /// </summary>
+        public Matrix<double> flange_in_base_deg(double[] q_deg)
+        {
+            try { return new RobotFrame(new Pose(q_deg, false), robotType).getMatrix(); }
+            catch (Exception) { return null; }
+        }
+
+        /// <summary>последняя полная строка "q1,q2,...,q6" из сообщения робота (градусы, десятичная точка); null - нет</summary>
+        public static double[] parse_last_pose_invariant(string message)
+        {
+            var lines = message.Split('\n');
+            for (int k = lines.Length - 1; k >= 0; k--)
+            {
+                var parts = lines[k].Trim().Split(',');
+                if (parts.Length < 6) continue;
+                var q = new double[6];
+                bool ok = true;
+                for (int i = 0; i < 6 && ok; i++)
+                    ok = double.TryParse(parts[i].Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out q[i]);
+                if (ok) return q;
+            }
+            return null;
         }
 
         /// <summary>фланец в базе по углам суставов (та же кинематика, что в обратной задаче и hand-eye)</summary>
@@ -1259,6 +1296,9 @@ namespace opengl3
 
         public int ext_ind = -1;        // Ind инструмента из tools_navig.json
         public bool visible = false;
+        /// <summary>номер кадра NavigSysVision и момент приёма (Stopwatch) последней внешней позы</summary>
+        public long ext_frame = -1;
+        public long ext_ticks;
 
         public void set_frame_external(Matrix<double> M)
         {
@@ -2704,8 +2744,16 @@ namespace opengl3
             {
                 var pose = tools[i].ext_ind >= 0 ? vis.Get(tools[i].ext_ind, max_age_ms) : null;
                 tools[i].visible = pose != null;
-                if (pose != null) tools[i].set_frame_external(pose.M);
+                if (pose != null)
+                {
+                    tools[i].set_frame_external(pose.M);
+                    tools[i].ext_frame = pose.Frame;
+                    tools[i].ext_ticks = pose.Ticks;
+                }
             }
+
+            // база робота по маркеру на фланце - до пересчёта целей, чтобы они считались по базе из этого же кадра
+            update_live_base();
 
             if (writing_registr_pos && tools[current_registration_instrument].visible)
                 for (int i = 0; i < tools.Length; i++)
@@ -3123,6 +3171,103 @@ namespace opengl3
             return added;
         }
 
+        // ================= живая база робота по маркеру на фланце =================
+        /// <summary>индекс в tools маркера на фланце робота; -1 - не используется (база постоянная из hand-eye)</summary>
+        public int robot_marker_tool = -1;
+        public LiveRobotBase live_base = new LiveRobotBase();
+        /// <summary>
+        /// живая база устарела - брать постоянную из hand-eye. false (по умолчанию) - цели в базе робота не выдаются,
+        /// пока база не обновится: если стойку сдвинули, постоянная база неверна.
+        /// </summary>
+        public bool live_base_fallback_static = false;
+        /// <summary>отчёт последней оценки задержки камер</summary>
+        public string live_latency_report;
+        long live_last_frame = long.MinValue;
+        /// <summary>проверка без робота: эти углы (градусы) считаются текущей позой робота; null - углы от робота</summary>
+        public double[] live_fake_q;
+
+        public bool live_base_active => live_base != null && live_base.Enabled && tools != null && robot_marker_tool >= 0 && robot_marker_tool < tools.Length;
+
+        public static double[,] to_arr4(Matrix<double> M)
+        {
+            if (M == null) return null;
+            var a = new double[4, 4];
+            for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) a[i, j] = M[i, j];
+            return a;
+        }
+
+        public static Matrix<double> to_matr4(double[,] a)
+        {
+            if (a == null) return null;
+            var M = new Matrix<double>(4, 4);
+            for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) M[i, j] = a[i, j];
+            return M;
+        }
+
+        /// <summary>
+        /// Каждый кадр NavigSysVision: база робота в системе камер по маркеру на фланце
+        ///   base_in_world = marker_in_world * flange_in_marker * inv(flange_in_base(q на момент кадра)).
+        /// Обновлённая база пишется в robot.M_base_in_world, дальше её используют target_in_robot_base и отрисовка робота.
+        /// </summary>
+        public void update_live_base()
+        {
+            if (!live_base_active || robot == null) return;
+            if (live_base.FkDeg == null) live_base.FkDeg = q => to_arr4(robot.flange_in_base_deg(q));
+            if (live_base.FlangeInMarker == null && robot.M_flange_in_marker != null) live_base.FlangeInMarker = to_arr4(robot.M_flange_in_marker);
+            if (live_fake_q != null) live_base.AddRobotPose(System.Diagnostics.Stopwatch.GetTimestamp(), live_fake_q);
+
+            var rt = tools[robot_marker_tool];
+            if (!rt.visible) { live_base.Status = "маркер на фланце не виден"; return; }
+            if (rt.ext_frame == live_last_frame) return;   // новый кадр ещё не пришёл
+            // маркер пациента и маркер на фланце должны быть из одного кадра камер, иначе вибрация не сократится
+            if (current_model_instrument >= 0 && current_model_instrument < tools.Length && current_model_instrument != robot_marker_tool)
+            {
+                var mt = tools[current_model_instrument];
+                if (mt.visible && mt.ext_frame != rt.ext_frame) { live_base.Status = "маркеры из разных кадров - кадр пропущен"; return; }
+            }
+            live_last_frame = rt.ext_frame;
+
+            var M = to_arr4(rt.matrix_frame);
+            if (live_base.RecordFrame(M, rt.ext_ticks))
+            {
+                var L = live_base.EstimateLatency(0, 150, 5, out var rep);
+                live_latency_report = rep;
+                Console.WriteLine("живая база, оценка задержки камер:\n" + rep);
+                if (!double.IsNaN(L)) Console.WriteLine("чтобы применить: задержка = " + L + " мс");
+            }
+            if (live_base.Update(M, rt.ext_ticks))
+            {
+                var B = to_matr4(live_base.Base);
+                robot.M_base_in_world = B;
+                robot.M_world_in_base = UtilOpenCV.inv(B);
+            }
+        }
+
+        /// <summary>строка состояния живой базы для интерфейса</summary>
+        public string live_base_status()
+        {
+            if (live_base == null) return "";
+            if (robot_marker_tool < 0) return "Живая база: не задан маркер на фланце (robot_marker_tool)";
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            var s = "Живая база: " + (live_base.Enabled ? live_base.Status : "выключена (база постоянная из hand-eye)") + "\n";
+            s += "поз робота/с: " + live_base.PoseRateHz(now) + "; задержка камер " + live_base.LatencyMs + " мс; X (фланец в маркере) " + (live_base.FlangeInMarker == null ? "НЕТ" : "есть") + "\n";
+            var B = live_base.Base;
+            if (B != null)
+            {
+                double age = LiveRobotBase.TicksToMs(now - live_base.BaseTicks);
+                s += "база: " + Math.Round(B[0, 3], 1) + "; " + Math.Round(B[1, 3], 1) + "; " + Math.Round(B[2, 3], 1) + " мм, возраст " + Math.Round(age) + " мс" + (live_base.IsFresh(now) ? "" : " - УСТАРЕЛА");
+                if (robot?.M_base_in_world_static != null)
+                {
+                    var S = to_arr4(robot.M_base_in_world_static);
+                    s += "; от hand-eye: " + Math.Round(LiveRobotBase.DistMm(B, S), 2) + " мм, " + Math.Round(LiveRobotBase.AngRad(B, S) * 180 / Math.PI, 3) + " град";
+                }
+                s += "\n";
+            }
+            s += "обновлений " + live_base.Accepted + ", удержано (движение) " + live_base.HeldMoving + ", нет позы робота " + live_base.HeldNoPose + ", отброшено скачков " + live_base.Rejected + ", перестановок стойки " + live_base.Relocated;
+            if (live_base.Recording) s += "\nидёт запись для оценки задержки...";
+            return s;
+        }
+
         // ================= цели в системе робота =================
         /// <summary>
         /// поза цели в базе робота:  база <- камера <- маркер <- модель КТ <- цель
@@ -3133,7 +3278,18 @@ namespace opengl3
         {
             if (!registration_done || robot == null || robot.M_base_in_world == null) return null;
             if (tools == null || current_model_instrument < 0 || current_model_instrument >= tools.Length || !tools[current_model_instrument].visible) return null;
-            return UtilOpenCV.inv(robot.M_base_in_world) * matrix_model_to_camera1 * t.M_self;
+            var M_base = robot.M_base_in_world;
+            if (live_base_active)
+            {
+                // живая база устарела (маркер на фланце не виден, робот быстро едет, скачок не подтверждён):
+                // по умолчанию цель не выдаём - при слежении робот держит последнюю цель, план не считается
+                if (!live_base.IsFresh(System.Diagnostics.Stopwatch.GetTimestamp()))
+                {
+                    if (!live_base_fallback_static || robot.M_base_in_world_static == null) return null;
+                    M_base = robot.M_base_in_world_static;
+                }
+            }
+            return UtilOpenCV.inv(M_base) * matrix_model_to_camera1 * t.M_self;
         }
 
         /// <summary>вывести в консоль все цели в базе робота: точка входа, точка дна и направление, мм</summary>

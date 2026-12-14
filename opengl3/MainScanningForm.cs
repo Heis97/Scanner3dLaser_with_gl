@@ -10948,6 +10948,21 @@ namespace opengl3
             var qs = NavigRobotClient.parse_pose(label_navig_robot_status_pose.Text);
             navig_system.robot.set_conf_robot_pulse(qs, false, false);
             navig_exec_track_tick();
+            if (label_live_base != null)
+            {
+                // проверка без робота: углы из поля "поза робота" вместо углов от робота
+                navig_system.live_fake_q = checkBox_live_fake != null && checkBox_live_fake.Checked
+                    ? NavigRobotClient.parse_last_pose_invariant(textBox_navig_robot_send_pos.Text) : null;
+                var st = navig_system.live_base_status();
+                if (exec_target != null)
+                {
+                    var Mt = navig_system.target_in_robot_base(exec_target);
+                    st += "\nцель " + exec_target.name + " в базе робота: " + (Mt == null ? "нет" :
+                        Math.Round(Mt[0, 3], 2) + "; " + Math.Round(Mt[1, 3], 2) + "; " + Math.Round(Mt[2, 3], 2) + " мм, ось " +
+                        Math.Round(Mt[0, 2], 4) + "; " + Math.Round(Mt[1, 2], 4) + "; " + Math.Round(Mt[2, 2], 4));
+                }
+                label_live_base.Text = st;
+            }
         }
         #region navig_target_execute
         // ================= выполнение целевых позиций: предпросмотр на виртуальном роботе, подход и ввод по оси =================
@@ -11049,7 +11064,63 @@ namespace opengl3
             y += 34;
             label_exec_status = new System.Windows.Forms.Label { Location = new Point(x, y), Size = new Size(860, 220), Font = new System.Drawing.Font("Consolas", 9F), BorderStyle = System.Windows.Forms.BorderStyle.FixedSingle };
             tab.Controls.Add(label_exec_status);
+            y += 228;
+
+            // ---- живая база робота по маркеру на фланце ----
+            checkBox_live_base = new System.Windows.Forms.CheckBox { Text = "Живая база робота по маркеру на фланце (стойку с камерами можно двигать)", Location = new Point(x, y), Size = new Size(560, 24), Checked = navig_system.live_base.Enabled };
+            checkBox_live_base.CheckedChanged += (s, e) =>
+            {
+                navig_system.live_base.Enabled = checkBox_live_base.Checked;
+                // выключили - возвращаем постоянную базу из hand-eye
+                if (!checkBox_live_base.Checked && navig_system.robot.M_base_in_world_static != null)
+                {
+                    navig_system.robot.M_base_in_world = navig_system.robot.M_base_in_world_static.Clone();
+                    navig_system.robot.M_world_in_base = UtilOpenCV.inv(navig_system.robot.M_base_in_world);
+                }
+                navig_system.live_base.Reset();
+            };
+            tab.Controls.Add(checkBox_live_base);
+            L("Задержка камер, мс", x + 580, y + 3, 130);
+            num_live_latency = N(x + 710, y, (decimal)navig_system.live_base.LatencyMs, 0, 300);
+            num_live_latency.ValueChanged += (s, e) => navig_system.live_base.LatencyMs = (double)num_live_latency.Value;
+            y += 30;
+            B("Самопроверка живой базы (без робота)", x, y, 280, (s, e) =>
+            {
+                var rep = LiveRobotBase.SelfTest(out bool ok);
+                Console.WriteLine(rep);
+                navig_exec_status(rep);
+            });
+            B("Оценить задержку (робот медленно едет 3 с)", x + 290, y, 300, (s, e) =>
+            {
+                navig_system.live_base.StartLatencyRecord(3.0);
+                navig_exec_status("Запись 3 с: робот должен равномерно двигаться ~10-30 мм/с, маркер на фланце виден, стойка неподвижна.\nРезультат - в консоли.");
+            });
+            B("Применить оценку задержки", x + 600, y, 200, (s, e) =>
+            {
+                var rep = navig_system.live_latency_report;
+                if (string.IsNullOrEmpty(rep)) { navig_exec_status("Оценки ещё нет"); return; }
+                var key = "лучшая задержка: ";
+                int k = rep.IndexOf(key);
+                if (k < 0) { navig_exec_status(rep); return; }
+                var tail = rep.Substring(k + key.Length);
+                var num = tail.Substring(0, tail.IndexOf(' '));
+                if (double.TryParse(num, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double lat))
+                {
+                    num_live_latency.Value = (decimal)Math.Max(0, Math.Min(300, lat));
+                    navig_exec_status("Задержка камер: " + lat + " мс\n" + rep);
+                }
+            });
+            y += 40;
+            checkBox_live_fake = new System.Windows.Forms.CheckBox { Text = "Проверка без робота: поза робота = углы из поля отправки позы (вкладка робота)", Location = new Point(x, y), Size = new Size(700, 24) };
+            tab.Controls.Add(checkBox_live_fake);
+            y += 28;
+            label_live_base = new System.Windows.Forms.Label { Location = new Point(x, y), Size = new Size(860, 110), Font = new System.Drawing.Font("Consolas", 9F), BorderStyle = System.Windows.Forms.BorderStyle.FixedSingle };
+            tab.Controls.Add(label_live_base);
         }
+
+        System.Windows.Forms.CheckBox checkBox_live_base, checkBox_live_fake;
+        System.Windows.Forms.NumericUpDown num_live_latency;
+        System.Windows.Forms.Label label_live_base;
 
         void navig_exec_status(string text)
         {
@@ -11087,6 +11158,11 @@ namespace opengl3
             var tool = navig_exec_tool();
             if (tool == null) return null;
             var M_t = navig_system.target_in_robot_base(exec_target);
+            if (M_t == null && navig_system.live_base_active)
+            {
+                navig_exec_status(exec_target.name + ": нет позы цели в базе робота.\n" + navig_system.live_base_status());
+                return null;
+            }
             var q_ref = navig_system.robot.get_actual_pose_deg();
             var t0 = DateTime.Now;
             var plan = NavigTargetPlanner.Plan(exec_target.name, M_t, tool, q_ref, (double)num_exec_safe.Value, (double)num_exec_depth.Value);
@@ -11359,6 +11435,8 @@ namespace opengl3
 
 
         double[] test_rob_pos1 = new double[] { 28.0, -75.0, 120.0, -30.0, 30.0, 0.0 };
+        /// <summary>Ind маркера на фланце робота в tools_navig.json (NavigSysVision); -1 - живая база не используется</summary>
+        int robot_marker_ext_ind = 3;
         System.Windows.Forms.Button[] buttons_prop_poses_navig_robot;
         void load_navig_sys_3cam()
         {
@@ -11393,13 +11471,22 @@ namespace opengl3
             navig_tool1.ext_ind = 1;
             navig_tool2.ext_ind = 0;   // ct_marker = инструмент 0 в tools_navig.json (его сферы ищутся на КТ)
 
+            // маркер на фланце робота: по нему каждый кадр пересчитывается база робота в системе камер (живая база)
+            var navig_tool_robot = new NavigTool(NavigMarker.get_marker_p1v2(4), NavigTool.ToolType.tp1_v1, "robot_marker", null,
+                UtilMatr.eye_matr(4), @"models\nav\marker6c.stl");
+            navig_tool_robot.ext_ind = robot_marker_ext_ind;
+
             tools.Add(navig_tool1);
             tools.Add(navig_tool2);
+            if (robot_marker_ext_ind >= 0) tools.Add(navig_tool_robot);
            // tools.Add(navig_tool3);
             navig_system = new NavigSys();
             navig_system.tools = tools.ToArray();
+            navig_system.robot_marker_tool = robot_marker_ext_ind >= 0 ? tools.Count - 1 : -1;
             navig_system.robot = new NavigRobotClient();
             navig_system.robot.robotType = RobotFrame.RobotType.RC5;
+            navig_system.robot.live_base = navig_system.live_base;   // история поз робота пишется в живую базу
+            load_handeye_navig();
 
             navig_system.robot.label_navig_robot_status_pose = label_navig_robot_status_pose;
         }
@@ -11969,6 +12056,13 @@ namespace opengl3
             var d = Settings_loader.load_data(handeye_navig_file);
             if (d.Length < 2 || !(d[1] is Matrix<double>)) return false;
             navig_system.robot.M_base_in_world = (Matrix<double>)d[1];
+            navig_system.robot.M_base_in_world_static = ((Matrix<double>)d[1]).Clone();
+            if (d[0] is Matrix<double>)
+            {
+                navig_system.robot.M_flange_in_marker = (Matrix<double>)d[0];
+                navig_system.live_base.FlangeInMarker = NavigSys.to_arr4(navig_system.robot.M_flange_in_marker);
+            }
+            navig_system.live_base.Reset();
             Console.WriteLine("handeye: загружено из " + handeye_navig_file);
             return true;
         }
@@ -11992,6 +12086,11 @@ namespace opengl3
 
             // база робота в системе камер - по всем позам калибровки, а не по одному текущему кадру
             navig_system.robot.M_base_in_world = res[1];
+            navig_system.robot.M_base_in_world_static = res[1].Clone();
+            // фланец в системе маркера - для живой базы (постоянна, пока маркер не переставляли на фланце)
+            navig_system.robot.M_flange_in_marker = M_flange_in_marker;
+            navig_system.live_base.FlangeInMarker = NavigSys.to_arr4(M_flange_in_marker);
+            navig_system.live_base.Reset();
             Settings_loader.save_file(handeye_navig_file, new object[] { res[0], res[1] });
             Console.WriteLine("handeye: сохранено в " + handeye_navig_file);
 
@@ -12001,8 +12100,19 @@ namespace opengl3
 
         private void but_navig_robot_photo_Click(object sender, EventArgs e)
         {
-
-            Settings_loader.save_file(Path.Combine(path_flange_robot_navig,  label_navig_robot_status_pose.Text + ".txt"), new object[] { navig_system.tools[navig_system.current_registration_instrument].matrix_frame });
+            // маркер на фланце: отдельный инструмент robot_marker, если задан, иначе выбранный инструмент регистрации (как раньше)
+            int ti = navig_system.robot_marker_tool >= 0 ? navig_system.robot_marker_tool : navig_system.current_registration_instrument;
+            var tool = navig_system.tools[ti];
+            if (!tool.visible) { Console.WriteLine("hand-eye: маркер на фланце не виден - поза не сохранена"); return; }
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (navig_system.live_base.PoseRateHz(now) >= 5)
+            {
+                if (!navig_system.live_base.RobotStill(now, 500)) { Console.WriteLine("hand-eye: робот ещё движется - поза не сохранена, подождите"); return; }
+            }
+            else Console.WriteLine("hand-eye: робот не присылает углы потоком - неподвижность не проверена");
+            Directory.CreateDirectory(path_flange_robot_navig);
+            Settings_loader.save_file(Path.Combine(path_flange_robot_navig,  label_navig_robot_status_pose.Text + ".txt"), new object[] { tool.matrix_frame });
+            Console.WriteLine("hand-eye: сохранена поза " + label_navig_robot_status_pose.Text);
             // UtilOpenCV.saveImage(mat_global[0], mat_global[1], mat_global[2], label_navig_robot_status_pose.Text + ".png", textBox_navig_robot_photo_folder.Text);
         }
 
