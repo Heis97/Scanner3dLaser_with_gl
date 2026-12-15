@@ -270,6 +270,7 @@
     <None Include="Connection\DevicesArduino\arduino-timer-api-master\LICENSE" />
     <None Include="Connection\DevicesArduino\arduino-timer-api-master\README.md" />
     <None Include="Connection\DevicesArduino\drill_081124_nano\drill_081124_nano.ino" />
+    <None Include="Connection\DevicesArduino\drill_unit_1512\drill_unit_1512.ino" />
     <None Include="Connection\DevicesArduino\LaserScanner070422_nano\LaserScanner070422_nano.ino" />
     <Content Include="Graphic\Shaders\Comp\CompSh_cross_mesh.glsl">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
@@ -292,6 +293,7 @@
     <None Include="Connection\DevicesArduino\Plunger_nasos_0111_nano\Plunger_nasos_0111_nano.ino" />
     <None Include="Connection\DevicesArduino\Plunger_nasos_3011_nano\Plunger_nasos_3011_nano.ino" />
     <None Include="Connection\DevicesArduino\sensor_plate\sensor_plate.ino" />
+    <None Include="Connection\DevicesArduino\servo_test_2808\servo_test_2808.ino" />
     <None Include="Connection\DevicesArduino\test_max31\test_max31.ino" />
     <None Include="Connection\DevicesArduino\test_mhz19b\test_mhz19b.ino" />
     <None Include="Connection\DevicesArduino\Tube_main_0111\Tube_main_0111.ino" />
