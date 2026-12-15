@@ -1,11 +1,11 @@
 // Сверлильный узел. Arduino Uno / Nano (ATmega328P, 16 МГц)
 //
-//   подача:   шаговик через TMC2209 в режиме STEP/DIR (EN на GND, микрошаг - перемычки MS1/MS2, ток - Vref)
+//   подача:   шаговик через TMC2209 в режиме STEP/DIR (EN на D9, микрошаг - перемычки MS1/MS2, ток - Vref)
 //   шпиндель: коллекторный мотор через BTS7960 (HW-039), R_EN и L_EN на VCC модуля
 //   усилие:   ADS1220 (CJMCU-1220) по SPI, CS на GND; тензомост 1 на AIN0-AIN1, тензомост 2 на AIN2-AIN3
 //   концевик: оптический, со стороны отвода; ноль подачи = концевик + отскок (BACKOFF)
 //
-//   STEP D4, DIR D8, концевик D3, RPWM D5, LPWM D6, DRDY D2, SCK D13, MISO(DOUT) D12, MOSI(DIN) D11
+//   STEP D4, DIR D8, EN D9 (LOW = включён), концевик D3, RPWM D5, LPWM D6, DRDY D2, SCK D13, MISO(DOUT) D12, MOSI(DIN) D11
 //
 // Связь: 250000 бод, текстовые строки с '\n'. Список команд - HELP (и в конце файла).
 // Положительное направление подачи - от концевика к детали (вглубь).
@@ -18,6 +18,7 @@
 
 #define PIN_STEP 4   // PD4
 #define PIN_DIR  8   // PB0
+#define PIN_EN   9   // EN TMC2209, LOW = драйвер включён (мотор держит)
 #define PIN_END  3   // PD3
 #define PIN_RPWM 5
 #define PIN_LPWM 6
@@ -92,6 +93,14 @@ float vlim = 5;           // предел скорости текущего дв
 bool  has_pend = false;   // новая цель позади по ходу: сначала тормозим
 long  pend_tgt = 0;
 bool  homed = false;
+bool  motor_on = false;
+
+void motorEnable(bool on)
+{
+  motor_on = on;
+  digitalWrite(PIN_EN, on ? LOW : HIGH);
+  if (on) delay(2);
+}
 
 void applySpeed()
 {
@@ -187,8 +196,10 @@ void spindleTick(float dt)
 void spindleOffNow() { pwm_target = 0; pwm_cur = 0; applyPwm(0); }
 
 // ---------------- АЦП ADS1220 ----------------
-SPISettings adsSpi(1000000, MSBFIRST, SPI_MODE1);
+SPISettings adsSpi(250000, MSBFIRST, SPI_MODE1);   // медленно - устойчиво на длинном кабеле
 bool ads_ok = false, ads_busy = false;
+uint8_t ads_rb[4];
+bool ads_hold = false;           // команда LINE: SPI отключён на время замера             // регистры, прочитанные после записи (диагностика)
 uint8_t ads_ch = 0;
 unsigned long ads_t0 = 0, ads_retry_t = 0;
 long raw[2] = {0, 0}, off[2] = {0, 0};
@@ -223,9 +234,97 @@ void adsInit()
   adsWreg(1, adsReg1());
   adsWreg(2, 0xC0);             // опора = питание AVDD-AVSS (ратиометрически с питанием мостов)
   adsWreg(3, 0x00);             // DRDY на отдельном выводе
-  ads_ok = adsRreg(1) == adsReg1() && adsRreg(2) == 0xC0;
+  for (uint8_t i = 0; i < 4; i++) ads_rb[i] = adsRreg(i);
+  ads_ok = ads_rb[0] == 0x0E && ads_rb[1] == adsReg1() && ads_rb[2] == 0xC0 && ads_rb[3] == 0x00;
   ads_busy = false;
   ads_ch = 0;
+}
+
+// линия после разряда в 0 и после заряда в 1, без подтяжки: "после0/после1"
+String lineProbe(uint8_t pin)
+{
+  pinMode(pin, OUTPUT); digitalWrite(pin, LOW);  delayMicroseconds(20);
+  pinMode(pin, INPUT);  delayMicroseconds(300); int a = digitalRead(pin);
+  pinMode(pin, OUTPUT); digitalWrite(pin, HIGH); delayMicroseconds(20);
+  pinMode(pin, INPUT);  delayMicroseconds(300); int b = digitalRead(pin);
+  return String(a) + "/" + String(b);
+}
+
+// диагностика: что вернулось из регистров и что на линиях
+void adsDiag()
+{
+  adsInit();
+  Serial.print(F("ADC ok=")); Serial.print(ads_ok ? 1 : 0);
+  Serial.print(F(" read:"));
+  for (uint8_t i = 0; i < 4; i++) { Serial.print(F(" r")); Serial.print(i); Serial.print('='); Serial.print(ads_rb[i], HEX); }
+  Serial.print(F(" (need r0=E r1=")); Serial.print(adsReg1(), HEX); Serial.print(F(" r2=C0 r3=0)"));
+  Serial.print(F(" DRDY=")); Serial.print(digitalRead(PIN_DRDY));
+  // кто держит линию: разряжаем в 0, потом заряжаем в 1 и смотрим, вернётся ли сама (без подтяжки)
+  //   1/1 - держится в 1 (её тянут вверх),  0/0 - держится в 0 (её тянут вниз),  0/1 - висит в воздухе
+  SPI.end();
+  Serial.print(F(" DOUT(D12)=")); Serial.print(lineProbe(12));
+  Serial.print(F(" DRDY(D2)="));  Serial.print(lineProbe(PIN_DRDY));
+  pinMode(PIN_DRDY, INPUT_PULLUP);
+  SPI.begin();
+  Serial.println();
+  if (!ads_ok) {
+    if (ads_rb[0] == 0 && ads_rb[1] == 0 && ads_rb[2] == 0 && ads_rb[3] == 0) Serial.println(F("ADC hint: all 00 - no answer on MISO(D12): DOUT wire, ADC power/GND, MISO/MOSI swapped?"));
+    else if (ads_rb[0] == 0xFF && ads_rb[1] == 0xFF && ads_rb[2] == 0xFF && ads_rb[3] == 0xFF) Serial.println(F("ADC hint: all FF - MISO(D12) stuck high: DOUT wire, MISO/MOSI swapped, ADC not powered?"));
+    else Serial.println(F("ADC hint: answer present but wrong - SCK/MOSI wire, CS not at GND, noise on SCK?"));
+  }
+}
+
+// ручной (программный) SPI, режим 1: DIN защёлкивается АЦП по спаду SCLK, DOUT меняется по фронту
+uint8_t bbXfer(uint8_t sck, uint8_t mosi, uint8_t out, uint16_t half_us)
+{
+  uint8_t in = 0;
+  for (int8_t i = 7; i >= 0; i--) {
+    digitalWrite(mosi, (out >> i) & 1);
+    delayMicroseconds(half_us);
+    digitalWrite(sck, HIGH);
+    delayMicroseconds(half_us);
+    in = (in << 1) | (digitalRead(12) ? 1 : 0);
+    digitalWrite(sck, LOW);
+  }
+  return in;
+}
+
+// перебор: SCK/MOSI как в схеме и переставленные, быстрый и медленный такт.
+// После RESET регистры ADS1220 = 00 00 00 00, затем пишем в r1 0x60 и читаем обратно.
+void adsScan()
+{
+  SPI.end();
+  const uint8_t sck_pins[2] = {13, 11}, mosi_pins[2] = {11, 13};
+  const uint16_t halfs[2] = {20, 200};
+  bool found = false;
+  for (uint8_t sw = 0; sw < 2; sw++) {
+    for (uint8_t h = 0; h < 2; h++) {
+      uint8_t sck = sck_pins[sw], mosi = mosi_pins[sw];
+      pinMode(12, INPUT);
+      pinMode(sck, OUTPUT); digitalWrite(sck, LOW);
+      pinMode(mosi, OUTPUT); digitalWrite(mosi, LOW);
+      delay(150);                                   // пауза без тактов - сброс интерфейса АЦП по таймауту
+      bbXfer(sck, mosi, 0x06, halfs[h]);            // RESET
+      delay(5);
+      uint8_t r[4];
+      for (uint8_t i = 0; i < 4; i++) { bbXfer(sck, mosi, 0x20 | (i << 2), halfs[h]); r[i] = bbXfer(sck, mosi, 0xFF, halfs[h]); }
+      bbXfer(sck, mosi, 0x44, halfs[h]); bbXfer(sck, mosi, 0x60, halfs[h]);   // WREG r1 = 0x60
+      bbXfer(sck, mosi, 0x24, halfs[h]); uint8_t w = bbXfer(sck, mosi, 0xFF, halfs[h]);
+      bool ok = r[0] == 0 && r[1] == 0 && r[2] == 0 && r[3] == 0 && w == 0x60;
+      found |= ok;
+      Serial.print(F("SCAN SCK=D")); Serial.print(sck); Serial.print(F(" MOSI=D")); Serial.print(mosi);
+      Serial.print(F(" clk=")); Serial.print(500000UL / halfs[h] / 1000); Serial.print(F("kHz after RESET:"));
+      for (uint8_t i = 0; i < 4; i++) { Serial.print(' '); Serial.print(r[i], HEX); }
+      Serial.print(F(" (need 0 0 0 0) write 60 read ")); Serial.print(w, HEX);
+      Serial.println(ok ? F("  <-- OK") : F(""));
+    }
+  }
+  pinMode(13, OUTPUT); pinMode(11, OUTPUT); digitalWrite(13, LOW);
+  SPI.begin();
+  delay(150);
+  adsInit();
+  Serial.print(F("SCAN done, hardware SPI adc=")); Serial.println(ads_ok ? 1 : 0);
+  if (!found) Serial.println(F("SCAN: no variant answered - check SCK and MOSI wires (continuity D13/D11 -> ADC SCLK/DIN)"));
 }
 
 void adsStart(uint8_t ch)
@@ -271,6 +370,7 @@ void onSample(uint8_t ch, long r)
 
 void adsPoll()
 {
+  if (ads_hold) return;
   if (!ads_ok) {
     if (millis() - ads_retry_t > 1000) { ads_retry_t = millis(); adsInit(); }
     return;
@@ -412,10 +512,10 @@ void printCfg()
 
 void printHelp()
 {
-  Serial.println(F("HELP: PING | STOP | ABORT | HOME | ZERO | MOVE mm [v] | JOG v | SPIN pwm(-255..255) |"));
-  Serial.println(F("HELP: DRILL depth_mm feed_mm_s pwm | TARE | OFFS off0 off1 | SET key val | GET"));
+  Serial.println(F("HELP: PING | STOP | ABORT | HOME | ZERO | MOTOR 0|1 | MOVE mm [v] | JOG v | SPIN pwm(-255..255) |"));
+  Serial.println(F("HELP: DRILL depth_mm feed_mm_s pwm | TARE | OFFS off0 off1 | SET key val | GET | ADC | ADCSCAN | LINE 13|11 0|1 | LINE OFF"));
   Serial.println(F("HELP: SET keys: SPM VMAX ACC TRAVEL HOMEV BACKOFF ENDINV DIRINV K0 K1 FMAX BTDROP BTMIN DWELL SPINMS WD DR TELEM"));
-  Serial.println(F("HELP: T pos_um state flags(1 homed,2 end,4 adc,8 moving) pwm f0 f1 f raw0 raw1"));
+  Serial.println(F("HELP: T pos_um state flags(1 homed,2 end,4 adc,8 moving,16 motor on) pwm f0 f1 f raw0 raw1"));
 }
 
 bool setKey(const char* k, float x)
@@ -463,6 +563,20 @@ void handle(char* line)
   if (!strcmp(cmd, "STOP")) { stopAll("CMD"); reply(true, cmd); return; }
   if (!strcmp(cmd, "GET"))  { printCfg(); return; }
   if (!strcmp(cmd, "HELP")) { printHelp(); return; }
+  if (!strcmp(cmd, "ADC"))  { adsDiag(); return; }
+  if (!strcmp(cmd, "LINE")) {
+    // LINE 13 1 / LINE 11 0 - держать уровень на линии SPI для замера мультиметром на плате АЦП; LINE OFF - вернуть SPI
+    if (a1 && !strcasecmp(a1, "OFF")) { ads_hold = false; SPI.begin(); adsInit(); Serial.print(F("LINE off, adc=")); Serial.println(ads_ok ? 1 : 0); return; }
+    int pin = a1 ? atoi(a1) : -1, lv = a2 ? atoi(a2) : -1;
+    if ((pin != 11 && pin != 13) || (lv != 0 && lv != 1)) { reply(false, cmd, F("USE: LINE 13|11 0|1 or LINE OFF")); return; }
+    SPI.end();
+    ads_ok = false; ads_hold = true;   // не трогать SPI, пока идёт замер
+    pinMode(pin, OUTPUT); digitalWrite(pin, lv);
+    Serial.print(F("LINE D")); Serial.print(pin); Serial.print(F(" = ")); Serial.print(lv);
+    Serial.println(pin == 13 ? F(" -> measure SCLK-DGND on ADC board") : F(" -> measure DIN-DGND on ADC board"));
+    return;
+  }
+  if (!strcmp(cmd, "ADCSCAN")) { if (busyDrill() || busyHome()) { reply(false, cmd, F("BUSY")); return; } adsScan(); return; }
   if (!strcmp(cmd, "ABORT")) {
     if (state == ST_SPINUP || state == ST_FEED || state == ST_DWELL) startRetract("ABORT");
     else if (!busyDrill()) { softStop(); pwm_target = 0; if (busyHome()) { state = ST_IDLE; homed = false; } }
@@ -475,8 +589,14 @@ void handle(char* line)
   }
   if (busyDrill() || busyHome()) { reply(false, cmd, F("BUSY")); return; }
 
-  if (!strcmp(cmd, "HOME")) { homeStart(); reply(true, cmd); return; }
-  if (!strcmp(cmd, "ZERO")) { hardStop(); setPos(0); homed = true; state = ST_IDLE; reply(true, cmd); return; }
+  if (!strcmp(cmd, "MOTOR")) {
+    if (!a1) { reply(false, cmd, F("ARGS")); return; }
+    if (atoi(a1)) motorEnable(true);
+    else { hardStop(); motorEnable(false); homed = false; state = ST_IDLE; }   // без момента вал можно провернуть - ноль теряется
+    reply(true, cmd); return;
+  }
+  if (!strcmp(cmd, "HOME")) { motorEnable(true); homeStart(); reply(true, cmd); return; }
+  if (!strcmp(cmd, "ZERO")) { motorEnable(true); hardStop(); setPos(0); homed = true; state = ST_IDLE; reply(true, cmd); return; }
   if (!strcmp(cmd, "TARE")) {
     tare_sum[0] = tare_sum[1] = 0; tare_cnt[0] = tare_cnt[1] = 0; taring = true;
     reply(ads_ok, cmd, ads_ok ? 0 : F("NO_ADC")); return;
@@ -495,6 +615,7 @@ void handle(char* line)
     if (jv > vmax) jv = vmax;
     if (jv < -vmax) jv = -vmax;
     if (jv == 0) { softStop(); state = ST_IDLE; reply(true, cmd); return; }
+    motorEnable(true);
     long p = getPos();
     long t = homed ? (jv > 0 ? mm2st(travel) : 0) : (jv > 0 ? p + 1000000L : p - 1000000L);
     moveTo(t, fabs(jv));
@@ -503,6 +624,7 @@ void handle(char* line)
   if (!strcmp(cmd, "MOVE")) {
     if (!a1) { reply(false, cmd, F("ARGS")); return; }
     if (!homed) { reply(false, cmd, F("NOT_HOMED")); return; }
+    if (!motor_on) { reply(false, cmd, F("MOTOR_OFF")); return; }
     float mm = atof(a1);
     if (mm < 0 || mm > travel) { reply(false, cmd, F("RANGE")); return; }
     float mv = a2 ? atof(a2) : vmax;
@@ -513,6 +635,7 @@ void handle(char* line)
   if (!strcmp(cmd, "DRILL")) {
     if (!a1 || !a2 || !a3) { reply(false, cmd, F("ARGS")); return; }
     if (!homed) { reply(false, cmd, F("NOT_HOMED")); return; }
+    if (!motor_on) { reply(false, cmd, F("MOTOR_OFF")); return; }
     float depth = atof(a1), feed = atof(a2);
     int pwm = constrain(atoi(a3), -255, 255);
     if (depth <= 0 || feed <= 0 || pwm == 0) { reply(false, cmd, F("ARGS")); return; }
@@ -559,7 +682,7 @@ void watchdogTick()
 void telemetry()
 {
   long p = getPos();
-  uint8_t fl = (homed ? 1 : 0) | (endActive() ? 2 : 0) | (ads_ok ? 4 : 0) | (motionDone() ? 0 : 8);
+  uint8_t fl = (homed ? 1 : 0) | (endActive() ? 2 : 0) | (ads_ok ? 4 : 0) | (motionDone() ? 0 : 8) | (motor_on ? 16 : 0);
   Serial.print(F("T "));
   Serial.print(lround(p * 1000.0f / spm)); Serial.print(' ');
   Serial.print(state); Serial.print(' ');
@@ -577,6 +700,8 @@ void setup()
 {
   pinMode(PIN_STEP, OUTPUT); digitalWrite(PIN_STEP, LOW);
   pinMode(PIN_DIR, OUTPUT);  digitalWrite(PIN_DIR, LOW);
+  pinMode(PIN_EN, OUTPUT);
+  motorEnable(true);                 // мотор подачи держит сразу после включения
   pinMode(PIN_END, INPUT_PULLUP);    // обрыв провода = "сработал": хоминг остановится с ошибкой
   pinMode(PIN_RPWM, OUTPUT); pinMode(PIN_LPWM, OUTPUT);
   analogWrite(PIN_RPWM, 0);  analogWrite(PIN_LPWM, 0);
@@ -596,6 +721,7 @@ void setup()
 
   last_rx = millis();
   Serial.print(F("READY drill_unit_1512 adc=")); Serial.println(ads_ok ? 1 : 0);
+  if (!ads_ok) adsDiag();
 }
 
 void loop()
@@ -639,6 +765,7 @@ void loop()
    ABORT                     - прервать сверление: подача стоп, отвод в точку начала, затем шпиндель выкл
    HOME                      - поиск концевика, отъезд BACKOFF, ноль
    ZERO                      - принять текущее положение за ноль (без концевика, для проверки)
+   MOTOR 0|1                 - отпустить вал подачи (EN=HIGH, ноль сбрасывается) / включить драйвер; HOME и JOG включают сами
    MOVE mm [v]               - в абсолютное положение 0..TRAVEL, скорость v (по умолчанию VMAX)
    JOG v                     - движение со скоростью v (мм/с, знак - направление), JOG 0 - стоп
    SPIN pwm                  - шпиндель -255..255
@@ -648,6 +775,9 @@ void loop()
    TARE                      - ноль усилия (среднее 32 выборок каждого канала)
    OFFS off0 off1            - задать нули каналов (сохранённые на ПК)
    SET key val / GET         - настройки
+   ADC                       - диагностика АЦП: прочитанные регистры, линии DRDY и DOUT
+   LINE 13|11 0|1, LINE OFF  - держать уровень на SCK (D13) или MOSI (D11) для замера на плате АЦП; OFF - вернуть SPI
+   ADCSCAN                   - перебор: SCK/MOSI как в схеме и переставленные, быстрый и медленный такт (программный SPI)
    Ответы: OK cmd | ERR cmd причина
    События: EV HOMED | EV TARED off0 off1 | EV FORCE_LIMIT f | EV BREAKTHROUGH depth fpeak |
             EV DRILL_END причина глубина fpeak | EV STOPPED причина | EV WDOG | EV ADC_TIMEOUT | EV ERR ...
