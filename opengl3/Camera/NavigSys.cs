@@ -50,6 +50,51 @@ namespace opengl3
         }
         bool update_model = false;
         public Matrix<double> ct_model_matrix = UtilMatr.eye_matr(4);
+        /// <summary>
+        /// координаты пациента DICOM (LPS, мм - как в просмотрщике КТ) -> система модели.
+        /// Модель = индекс вокселя * pix_xy - transf_work_mri (и с обрезкой, и без); по z воксели после передискретизации
+        /// до шага пикселя, поэтому индекс * pix_xy по z - расстояние от первого среза вдоль нормали к срезам.
+        /// false - нет срезов с геометрией DICOM или модель ещё не построена (generate_mesh).
+        /// </summary>
+        public bool patient_to_model(Point3d_GL P, out Point3d_GL m)
+        {
+            m = new Point3d_GL();
+            double[] o, r, c, n;
+            if (!dicom_axes(out o, out r, out c, out n)) return false;
+            double dx = P.x - o[0], dy = P.y - o[1], dz = P.z - o[2];
+            var idx_mm = new Point3d_GL(dx * r[0] + dy * r[1] + dz * r[2], dx * c[0] + dy * c[1] + dz * c[2], dx * n[0] + dy * n[1] + dz * n[2]);
+            m = idx_mm - transf_work_mri;
+            return true;
+        }
+
+        /// <summary>система модели -> координаты пациента DICOM (LPS, мм)</summary>
+        public bool model_to_patient(Point3d_GL p, out Point3d_GL P)
+        {
+            P = new Point3d_GL();
+            double[] o, r, c, n;
+            if (!dicom_axes(out o, out r, out c, out n)) return false;
+            var q = p + transf_work_mri;
+            P = new Point3d_GL(o[0] + q.x * r[0] + q.y * c[0] + q.z * n[0],
+                               o[1] + q.x * r[1] + q.y * c[1] + q.z * n[1],
+                               o[2] + q.x * r[2] + q.y * c[2] + q.z * n[2]);
+            return true;
+        }
+
+        /// <summary>начало (центр первого вокселя первого среза) и оси объёма в координатах пациента</summary>
+        bool dicom_axes(out double[] o, out double[] r, out double[] c, out double[] n)
+        {
+            o = r = c = n = null;
+            if (orig_model == null || ctSliceFull == null || ctSliceFull.SlicesAxial == null || ctSliceFull.SlicesAxial.Count == 0) return false;
+            var s0 = ctSliceFull.SlicesAxial[0];
+            if (s0.ImagePositionPatient == null || s0.ImageOrientationPatient == null
+                || s0.ImagePositionPatient.Length < 3 || s0.ImageOrientationPatient.Length < 6) return false;
+            o = s0.ImagePositionPatient;
+            r = new[] { s0.ImageOrientationPatient[0], s0.ImageOrientationPatient[1], s0.ImageOrientationPatient[2] };
+            c = new[] { s0.ImageOrientationPatient[3], s0.ImageOrientationPatient[4], s0.ImageOrientationPatient[5] };
+            n = new[] { r[1] * c[2] - r[2] * c[1], r[2] * c[0] - r[0] * c[2], r[0] * c[1] - r[1] * c[0] };
+            return true;
+        }
+
         public void generate_mesh(bool limits)
         {
             //gen_voxel_model=============================================================
@@ -3039,6 +3084,9 @@ namespace opengl3
             public double d { get; set; }
             public double l { get; set; }
             public double[] m_marker { get; set; }
+            /// <summary>точка входа и конец цели в координатах пациента DICOM (LPS, мм): не зависят от обрезки модели</summary>
+            public double[] entry_lps { get; set; }
+            public double[] tip_lps { get; set; }
         }
 
         /// <summary>
@@ -3058,6 +3106,12 @@ namespace opengl3
                     if (t.name != null && t.name.StartsWith(axis_marker_prefix)) continue;
                     var dto = new NavigTargetDto { name = t.name, color = t.color, x = t.x, y = t.y, z = t.z, a = t.a, b = t.b, c = t.c, d = t.d, l = t.l };
                     if (model_in_marker != null) dto.m_marker = matr_to_arr(model_in_marker * t.M_self);
+                    Point3d_GL pe, pt;
+                    if (model != null && model.model_to_patient(t.p1, out pe) && model.model_to_patient(t.p2, out pt))
+                    {
+                        dto.entry_lps = new[] { pe.x, pe.y, pe.z };
+                        dto.tip_lps = new[] { pt.x, pt.y, pt.z };
+                    }
                     list.Add(dto);
                 }
             var json = Newtonsoft.Json.JsonConvert.SerializeObject(new { targets = list }, Newtonsoft.Json.Formatting.Indented);
@@ -3067,7 +3121,8 @@ namespace opengl3
 
         /// <summary>
         /// загрузить цели из json (append = false - заменить текущие).
-        /// Если маркер найден на КТ и в файле есть m_marker - цели ставятся относительно маркера, иначе - по x..c модели.
+        /// Если маркер найден на КТ и в файле есть m_marker - цели ставятся относительно маркера,
+        /// иначе, если есть entry_lps/tip_lps и модель построена - по координатам пациента DICOM, иначе - по x..c модели.
         /// </summary>
         public List<NavigTarget> load_targets(string path, bool append = false)
         {
@@ -3077,7 +3132,7 @@ namespace opengl3
             var arr = root["targets"] as Newtonsoft.Json.Linq.JArray;
             if (arr == null) return loaded;
             var marker_in_model = ct_marker_result?.marker_in_model;
-            int by_marker = 0;
+            int by_marker = 0, by_lps = 0;
             foreach (var j in arr)
             {
                 var dto = j.ToObject<NavigTargetDto>();
@@ -3090,6 +3145,21 @@ namespace opengl3
                     set_target_pose(t, marker_in_model * arr_to_matr(dto.m_marker));
                     by_marker++;
                 }
+                else if (model != null && dto.entry_lps != null && dto.tip_lps != null && dto.entry_lps.Length == 3 && dto.tip_lps.Length == 3)
+                {
+                    Point3d_GL pe, pt;
+                    if (model.patient_to_model(new Point3d_GL(dto.entry_lps[0], dto.entry_lps[1], dto.entry_lps[2]), out pe)
+                        && model.patient_to_model(new Point3d_GL(dto.tip_lps[0], dto.tip_lps[1], dto.tip_lps[2]), out pt))
+                    {
+                        var dir = pt - pe;
+                        if (dir.magnitude() > 1e-6)
+                        {
+                            if (dto.l <= 0) t.l = dir.magnitude();
+                            set_target_pose(t, pe, dir);
+                            by_lps++;
+                        }
+                    }
+                }
                 t.update_intrisic_param();
                 t.M_obj_to_camera1 = matrix_model_to_camera1;
                 t.create_model = true;
@@ -3099,7 +3169,7 @@ namespace opengl3
             if (targets == null) targets = new List<NavigTarget>();
             if (!append) targets.Clear();
             targets.AddRange(loaded);
-            Console.WriteLine("load_targets: " + loaded.Count + " <- " + path + " (относительно маркера: " + by_marker + ")");
+            Console.WriteLine("load_targets: " + loaded.Count + " <- " + path + " (относительно маркера: " + by_marker + ", по координатам DICOM: " + by_lps + ")");
             return loaded;
         }
 

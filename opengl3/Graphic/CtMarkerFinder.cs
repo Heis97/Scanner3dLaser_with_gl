@@ -29,7 +29,7 @@ namespace opengl3
     public static class CtMarkerFinder
     {
         /// <summary>радиус сфер, мм; 0 - искать любые сферы в диапазоне RadiusMin..RadiusMax (на КТ могут быть маркеры с разными сферами)</summary>
-        public static double SphereRadius = 0;
+        public static double SphereRadius = 6;
         /// <summary>диапазон радиусов при SphereRadius = 0, мм</summary>
         public static double RadiusMin = 4.0;
         public static double RadiusMax = 12.0;
