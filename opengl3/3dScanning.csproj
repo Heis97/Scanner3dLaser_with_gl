@@ -143,6 +143,7 @@
     <Compile Include="Connection\DeviceArduino.cs" />
     <Compile Include="Connection\DevicesArduino\DeviceMarlin.cs" />
     <Compile Include="Connection\DevicesArduino\LaserLine.cs" />
+    <Compile Include="Connection\DevicesArduino\DrillUnit.cs" />
     <Compile Include="Connection\RobotJaka.cs" />
     <Compile Include="Connection\RTSerialCom.cs" />
     <Compile Include="Connection\sdk_jaka\jakaAPI.cs" />
@@ -215,6 +216,10 @@
     <Compile Include="Robot\CalcGauss.cs" />
     <Compile Include="Camera\Camera.cs" />
     <Compile Include="MainScanningForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="MainScanningForm.Drill.cs">
+      <DependentUpon>MainScanningForm.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="MainScanningForm.Designer.cs">

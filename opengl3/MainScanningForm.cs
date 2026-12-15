@@ -8822,6 +8822,7 @@ namespace opengl3
             load_navig_sys_3cam();
             navig_exec_build_ui();
             navig_surf_build_ui();
+            drill_build_ui();
             fast_load_ct();
 
         }
