@@ -9,7 +9,7 @@ namespace opengl3
 {
     /// <summary>
     /// Сверлильный узел на Arduino (прошивка Connection/DevicesArduino/drill_unit_1512):
-    /// подача шаговиком (TMC2209, STEP/DIR) с оптическим концевиком, шпиндель - коллекторный мотор через BTS7960,
+    /// подача шаговиком (TMC2209, STEP/DIR/EN) с оптическим концевиком, шпиндель - коллекторный мотор через BTS7960,
     /// усилие - два тензомоста через ADS1220. Текстовый протокол, 250000 бод, строки с '\n'.
     /// Положения - мм от нуля подачи (ноль = концевик + отскок), + в сторону детали.
     /// </summary>
@@ -39,10 +39,12 @@ namespace opengl3
         {
             public double PosMm;
             public State State;
-            public bool Homed, EndStop, AdcOk, Moving;
+            public bool Homed, EndStop, AdcOk, Moving, MotorOn;
             public int Pwm;
-            /// <summary>усилие каналов и суммарное (сглаженное), Н (или отсчёты, пока K = 1)</summary>
+            /// <summary>усилие каналов и суммарное (в прошивке слегка сглажено), г (или отсчёты, пока K = 1)</summary>
             public double F0, F1, F;
+            /// <summary>то же, сглаженное для экрана (постоянная времени DisplayTauS)</summary>
+            public double F0d, F1d, Fd;
             public long Raw0, Raw1;
             public DateTime Time;
             public bool Drilling => State == State.Spinup || State == State.Feed || State == State.Dwell || State == State.Retract;
@@ -62,6 +64,9 @@ namespace opengl3
         readonly object _log_lock = new object();
 
         public string Port { get; private set; }
+        /// <summary>сглаживание усилия для экрана, с (на защиты в прошивке не влияет)</summary>
+        public double DisplayTauS = 0.3;
+        double _f0d, _f1d, _fd; DateTime _fd_t = DateTime.MinValue;
         public bool IsConnected => serialPort != null && serialPort.IsOpen;
 
         /// <summary>последняя телеметрия (копия) или null</summary>
@@ -123,6 +128,8 @@ namespace opengl3
         public void Abort() => Send("ABORT");
         public void Home() => Send("HOME");
         public void Zero() => Send("ZERO");
+        /// <summary>драйвер подачи (EN TMC2209): false - вал отпущен, ноль сбрасывается</summary>
+        public void Motor(bool on) => Send("MOTOR " + (on ? 1 : 0));
         public void Tare() => Send("TARE");
         public void Move(double mm, double v = 0) => Send("MOVE " + F(mm) + (v > 0 ? " " + F(v) : ""));
         public void Jog(double v) => Send("JOG " + F(v));
@@ -164,6 +171,12 @@ namespace opengl3
                 {
                     var t = ParseTelemetry(line);
                     if (t == null) return;
+                    // экспоненциальное сглаживание по времени между пакетами
+                    double dt = _fd_t == DateTime.MinValue ? 1e9 : (t.Time - _fd_t).TotalSeconds;
+                    _fd_t = t.Time;
+                    double a = DisplayTauS <= 0 ? 1 : 1 - Math.Exp(-Math.Max(0, dt) / DisplayTauS);
+                    _f0d += a * (t.F0 - _f0d); _f1d += a * (t.F1 - _f1d); _fd += a * (t.F - _fd);
+                    t.F0d = _f0d; t.F1d = _f1d; t.Fd = _fd;
                     lock (_lock) _last = t;
                     LogTelemetry(t);
                     TelemetryReceived?.Invoke(t);
@@ -191,6 +204,7 @@ namespace opengl3
                 EndStop = (fl & 2) != 0,
                 AdcOk = (fl & 4) != 0,
                 Moving = (fl & 8) != 0,
+                MotorOn = (fl & 16) != 0,
                 Pwm = int.Parse(p[4], ci),
                 F0 = double.Parse(p[5], ci),
                 F1 = double.Parse(p[6], ci),
@@ -253,8 +267,23 @@ namespace opengl3
         {
             return new DrillUnit.Telemetry
             {
-                PosMm = t.PosMm, State = t.State, Homed = t.Homed, EndStop = t.EndStop, AdcOk = t.AdcOk, Moving = t.Moving,
-                Pwm = t.Pwm, F0 = t.F0, F1 = t.F1, F = t.F, Raw0 = t.Raw0, Raw1 = t.Raw1, Time = t.Time
+                PosMm = t.PosMm,
+                State = t.State,
+                Homed = t.Homed,
+                EndStop = t.EndStop,
+                AdcOk = t.AdcOk,
+                Moving = t.Moving,
+                MotorOn = t.MotorOn,
+                Pwm = t.Pwm,
+                F0 = t.F0,
+                F1 = t.F1,
+                F = t.F,
+                F0d = t.F0d,
+                F1d = t.F1d,
+                Fd = t.Fd,
+                Raw0 = t.Raw0,
+                Raw1 = t.Raw1,
+                Time = t.Time
             };
         }
     }
@@ -262,16 +291,27 @@ namespace opengl3
     /// <summary>настройки сверлильного узла, файл "ключ=значение" рядом с программой</summary>
     public class DrillSettings
     {
+        /// <summary>2: усилие в граммах (Kg0/Kg1 - г на отсчёт), 800 шагов/мм</summary>
+        public int Version = 2;
         public string Port = "";
-        public double StepsPerMm = 400, VMax = 5, Accel = 20, Travel = 50, HomeV = 3, Backoff = 1;
+        /// <summary>200 шагов x 8 (MS1, MS2 не подключены - 1/8) / винт 2 мм, ремень 1:1 = 800</summary>
+        public double StepsPerMm = 800, VMax = 5, Accel = 20, Travel = 50, HomeV = 3, Backoff = 1;
         public bool EndInv = false, DirInv = false;
-        public double K0 = 1, K1 = 1;
+        /// <summary>граммы на отсчёт АЦП по каналам (знак учитывает полярность моста)</summary>
+        public double Kg0 = 1, Kg1 = 1;
         public long Off0 = 0, Off1 = 0;
-        public double FMax = 0, BtDropPct = 0, BtMin = 0;
+        /// <summary>предел усилия и минимальный пик для провала, г</summary>
+        public double FMaxG = 0, BtDropPct = 0, BtMinG = 0;
         public int DwellMs = 200, SpinMs = 300, WatchdogMs = 500, AdcRate = 4;
         // сверление
         public double DepthMm = 5, FeedMmS = 0.5;
         public int Pwm = 200;
+        public bool AutoTare = true;
+        // экран
+        public double DisplayTauS = 0.3, ArrowMmPer100g = 10;
+        public bool ShowArrow3d = true;
+
+        public bool Calibrated => !(Kg0 == 1 && Kg1 == 1);
 
         public static string DefaultPath => Path.Combine(Directory.GetCurrentDirectory(), "drill_unit_settings.txt");
 
@@ -284,7 +324,7 @@ namespace opengl3
             {
                 "SET SPM " + f(StepsPerMm), "SET VMAX " + f(VMax), "SET ACC " + f(Accel), "SET TRAVEL " + f(Travel),
                 "SET HOMEV " + f(HomeV), "SET BACKOFF " + f(Backoff), "SET ENDINV " + (EndInv ? 1 : 0), "SET DIRINV " + (DirInv ? 1 : 0),
-                "SET K0 " + f(K0), "SET K1 " + f(K1), "SET FMAX " + f(FMax), "SET BTDROP " + f(BtDropPct / 100.0), "SET BTMIN " + f(BtMin),
+                "SET K0 " + f(Kg0), "SET K1 " + f(Kg1), "SET FMAX " + f(FMaxG), "SET BTDROP " + f(BtDropPct / 100.0), "SET BTMIN " + f(BtMinG),
                 "SET DWELL " + DwellMs, "SET SPINMS " + SpinMs, "SET WD " + WatchdogMs, "SET DR " + AdcRate,
                 "OFFS " + Off0 + " " + Off1
             };
@@ -308,6 +348,7 @@ namespace opengl3
             var s = new DrillSettings();
             path = path ?? DefaultPath;
             if (!File.Exists(path)) return s;
+            s.Version = 1;                       // в старом файле поля Version нет
             var ci = CultureInfo.InvariantCulture;
             foreach (var line in File.ReadAllLines(path))
             {
@@ -317,6 +358,12 @@ namespace opengl3
                 if (fi == null) continue;
                 try { fi.SetValue(s, Convert.ChangeType(line.Substring(k + 1).Trim(), fi.FieldType, ci)); }
                 catch { }
+            }
+            if (s.Version < 2)
+            {
+                // было: K в Н/отсчёт (поля K0/K1 больше не читаются - нужна новая калибровка в граммах), 400 шагов/мм
+                if (s.StepsPerMm == 400) s.StepsPerMm = 800;
+                s.Version = 2;
             }
             return s;
         }

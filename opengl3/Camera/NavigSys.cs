@@ -56,21 +56,21 @@ namespace opengl3
             if (limits) orig_model = DicomProcess.compVoxelModel(ctSliceFull.SlicesAxial_mat, limits_ps);
             else orig_model = DicomProcess.compVoxelModel(ctSliceFull.SlicesAxial_mat);
             if (orig_model == null) return;
-            
-            
+
+
             //========================================================================
             ct_model_matrix = UtilMatr.matrix_cv(new Point3d_GL(), new Point3d_GL());
             if (limits)
             {
                 var p_trans = new Point3d_GL(ctSliceFull.pix_xy * (limits_ps[0].Y - limits_ps[0].X) / 2, ctSliceFull.pix_xy * (limits_ps[1].Y - limits_ps[1].X) / 2, ctSliceFull.pix_xy * (limits_ps[2].Y - limits_ps[2].X) / 2);
                 var matr_cent = UtilMatr.to_matrix(UtilMatr.matrix_cv(-p_trans, new Point3d_GL(0, 0, 0)));
-                transf_work_mri = p_trans + new Point3d_GL(limits_ps[0].X * ctSliceFull.pix_xy, limits_ps[1].X *ctSliceFull.pix_xy, limits_ps[2].X * ctSliceFull.pix_xy);
+                transf_work_mri = p_trans + new Point3d_GL(limits_ps[0].X * ctSliceFull.pix_xy, limits_ps[1].X * ctSliceFull.pix_xy, limits_ps[2].X * ctSliceFull.pix_xy);
                 ct_model_matrix = UtilMatr.matrix_cv(-p_trans, new Point3d_GL());
                 M_self = ct_model_matrix;
             }
             else
             {
-                transf_work_mri = new Point3d_GL(orig_model.GetLength(0) * ctSliceFull.pix_xy / 2, orig_model.GetLength(1) * ctSliceFull.pix_xy / 2, orig_model.GetLength(2) *ctSliceFull.pix_xy / 2);
+                transf_work_mri = new Point3d_GL(orig_model.GetLength(0) * ctSliceFull.pix_xy / 2, orig_model.GetLength(1) * ctSliceFull.pix_xy / 2, orig_model.GetLength(2) * ctSliceFull.pix_xy / 2);
 
                 ct_model_matrix = UtilMatr.matrix_cv(-transf_work_mri, new Point3d_GL());
                 M_self = ct_model_matrix;
@@ -78,7 +78,7 @@ namespace opengl3
 
             //if registr in abs_model
 
-            registr_ps = Point3d_GL.multMatr(registr_ps,M_self);
+            registr_ps = Point3d_GL.multMatr(registr_ps, M_self);
 
             update_model = true;
             //var reg_ps = GL1.addPointMesh(navig_system.model.ctSliceFull.registr_ps, Color3d_GL.red(), "reg_ps");
@@ -171,7 +171,7 @@ namespace opengl3
 
             return mat;
         }
-        public void redraw_navig_slices(List<NavigTarget> targets,ref Emgu.CV.UI.ImageBox imageBox_navig_axial, ref Emgu.CV.UI.ImageBox imageBox_navig_sagital, ref Emgu.CV.UI.ImageBox imageBox_navig_coronal)
+        public void redraw_navig_slices(List<NavigTarget> targets, ref Emgu.CV.UI.ImageBox imageBox_navig_axial, ref Emgu.CV.UI.ImageBox imageBox_navig_sagital, ref Emgu.CV.UI.ImageBox imageBox_navig_coronal)
         {
 
             var mats = new Mat[3];
@@ -258,7 +258,7 @@ namespace opengl3
 
         }
 
-        public Mat draw_limits_lines(Mat mat,  Point px, Point py)
+        public Mat draw_limits_lines(Mat mat, Point px, Point py)
         {
             var color_lines_area = new MCvScalar(0, 110, 255);
             var color_filling_area = new MCvScalar(0, 20, 40);
@@ -280,20 +280,20 @@ namespace opengl3
         {
             models_name.Add(generate_model_name);
         }
-        public void draw_model_3d(GraphicGL graphic, NavigSys.SceneType cur_scene,bool visible)
+        public void draw_model_3d(GraphicGL graphic, NavigSys.SceneType cur_scene, bool visible)
         {
-            if(update_model)
+            if (update_model)
             {
                 voxel_model = new VoxelToStlGpu(graphic, orig_model.GetLength(0), orig_model.GetLength(1), orig_model.GetLength(2));
                 voxel_model.SetVoxelData(orig_model, graphic, ct_gauss_size, (float)ctSliceFull.pix_xy);
                 var gen_mesh = voxel_model.GenerateMesh_isoline(ct_bin_lvl);
                 generate_model_name = graphic.add_buff_gl(gen_mesh[0], Color3d_GL.gray(), gen_mesh[1], PrimitiveType.Triangles, generate_model_name, false, false); models_name.Add(generate_model_name);
                 update_model = false;
-                
+
             }
 
-            if(cur_scene==NavigSys.SceneType.camera1)  graphic.buffersGl.setMatrobj(generate_model_name, 0, UtilMatr.to_matrix(M_obj_to_camera1* M_self));
-            else if(cur_scene == NavigSys.SceneType.model3d) graphic.buffersGl.setMatrobj(generate_model_name, 0, UtilMatr.to_matrix( M_self));
+            if (cur_scene == NavigSys.SceneType.camera1) graphic.buffersGl.setMatrobj(generate_model_name, 0, UtilMatr.to_matrix(M_obj_to_camera1 * M_self));
+            else if (cur_scene == NavigSys.SceneType.model3d) graphic.buffersGl.setMatrobj(generate_model_name, 0, UtilMatr.to_matrix(M_self));
             for (int i = 0; i < models_name.Count; i++)
             {
                 graphic.buffersGl.setVisibleobj(models_name[i], visible);
@@ -310,7 +310,7 @@ namespace opengl3
         {
             update_intrisic_param();
         }
-        public float[] color = new float[3] {0.1f,0.1f,0.1f};
+        public float[] color = new float[3] { 0.1f, 0.1f, 0.1f };
 
         #region prop
         [Description("Цвет")]
@@ -338,7 +338,7 @@ namespace opengl3
         [Category("Положение")]
         [DisplayName("X")]
         [Editor(typeof(DoubleUpDownEditor), typeof(UITypeEditor))]
-        public double X 
+        public double X
         {
             get { return x; }
             set { x = value; update_intrisic_param(); }
@@ -426,15 +426,15 @@ namespace opengl3
 
         public void update_intrisic_param()
         {
-            p1 = new Point3d_GL(x, y, z);   
+            p1 = new Point3d_GL(x, y, z);
             p2 = new Point3d_GL(0, 0, l);
-            M_self = UtilMatr.matrix_cv(new Point3d_GL(x,y,z),new Point3d_GL(a,b,c));
+            M_self = UtilMatr.matrix_cv(new Point3d_GL(x, y, z), new Point3d_GL(a, b, c));
             p2 = M_self * p2;
 
         }
         public override string ToString()
         {
-            return Name; 
+            return Name;
         }
         List<string> models_name = new List<string>();
         public bool update_model = false;
@@ -484,9 +484,9 @@ namespace opengl3
             }
             return mesh.ToArray();
         }
-        public void draw_model_3d(GraphicGL graphic, NavigSys.SceneType cur_scene, bool visible )
+        public void draw_model_3d(GraphicGL graphic, NavigSys.SceneType cur_scene, bool visible)
         {
-            if(update_model)
+            if (update_model)
             {
                 var cyl_mesh = cilindr_mesh((float)d / 2, 30, (float)l);
                 name = graphic.add_buff_gl(cyl_mesh, new Color3d_GL(color[0], color[1], color[2]), null, PrimitiveType.Triangles, name, true, create_model);
@@ -506,7 +506,7 @@ namespace opengl3
             }
         }
     }
-    public class NavigRobotClient: TcpClientWrapper
+    public class NavigRobotClient : TcpClientWrapper
     {
 
         public string _latestFrame;
@@ -524,7 +524,7 @@ namespace opengl3
         private DateTime _lastStatsTime = DateTime.UtcNow;
         public RobotFrame.RobotType robotType = RobotFrame.RobotType.RC5;
 
-        public Matrix<double> M_base_in_world = UtilMatr.eye_matr(4) ;
+        public Matrix<double> M_base_in_world = UtilMatr.eye_matr(4);
         public Matrix<double> M_world_in_base = UtilMatr.eye_matr(4);
         /// <summary>база робота в системе камер из hand-eye (постоянная, на момент калибровки); M_base_in_world при живой базе меняется</summary>
         public Matrix<double> M_base_in_world_static;
@@ -532,7 +532,7 @@ namespace opengl3
         public Matrix<double> M_flange_in_marker;
         /// <summary>живая база по маркеру на фланце; сюда же пишется история поз робота с отметками времени</summary>
         public LiveRobotBase live_base;
-        
+
         public int cur_turn = 0;
 
         public string[] real_robot_models_names;
@@ -554,17 +554,17 @@ namespace opengl3
             }
             _currentFrame = message;// Console.WriteLine($"Получено: {message}");
 
-           
-           /* try
-            {
-                var frame = JsonSerializer.Deserialize<RobotFrame>(message);
-                if (frame != null)
-                {
-                    _currentFrame = frame;
-                    FrameUpdated?.Invoke(frame);
-                }
-            }
-            catch {  }*/
+
+            /* try
+             {
+                 var frame = JsonSerializer.Deserialize<RobotFrame>(message);
+                 if (frame != null)
+                 {
+                     _currentFrame = frame;
+                     FrameUpdated?.Invoke(frame);
+                 }
+             }
+             catch {  }*/
         }
 
         private void OnFrameUpdated(string frame)
@@ -584,7 +584,7 @@ namespace opengl3
         {
             _uiTimer = new System.Windows.Forms.Timer { Interval = 50 };
             _uiTimer.Tick += UiTimer_Tick;
-           _uiTimer.Start();
+            _uiTimer.Start();
 
             FrameUpdated += OnFrameUpdated;
             Disconnected += OnDisconnected;
@@ -617,7 +617,7 @@ namespace opengl3
             lock (_lock) { frame = _latestFrame; }
             if (frame != null)
             {
-                if (frame.Count(',') % 5 == 0 && frame.Count(',')>=5) label_navig_robot_status_pose.Text = str_pose_one(frame);
+                if (frame.Count(',') % 5 == 0 && frame.Count(',') >= 5) label_navig_robot_status_pose.Text = str_pose_one(frame);
                 else { Console.WriteLine(frame.Count(',')); };
             }
         }
@@ -635,7 +635,7 @@ namespace opengl3
             {
                 {
                     var k_size = 1;
-                    if(i==0) k_size = 1000;
+                    if (i == 0) k_size = 1000;
                     var model_ax = new Model3d("models\\rc5\\" + i + ".stl", false, k_size);
                     var ax_name1 = graphic.add_buff_gl(model_ax, PrimitiveType.Triangles, real_robot_models + i); models_name.Add(ax_name1); real_robot_name.Add(ax_name1);
                     var ax_name2 = graphic.add_buff_gl(model_ax, PrimitiveType.Triangles, virt_robot_models + i); models_name.Add(ax_name2); virt_robot_name.Add(ax_name2);
@@ -645,7 +645,7 @@ namespace opengl3
             }
 
             //var tool_name1 = graphic.add_buff_gl(new Model3d("models\\rc5\\test_tool.stl", false, 1), color_end, PrimitiveType.Triangles, "t2");
-           // models_name.Add(tool_name1);
+            // models_name.Add(tool_name1);
             var L21 = 156;
             var L31 = -148;
 
@@ -657,9 +657,9 @@ namespace opengl3
             var L6 = 141;
 
 
-            ms[0] = UtilMatr.matrix(new Point3d_GL(0,0,20), new Point3d_GL(90, 90));
+            ms[0] = UtilMatr.matrix(new Point3d_GL(0, 0, 20), new Point3d_GL(90, 90));
             ms[1] = UtilMatr.matrix(new Point3d_GL(0), new Point3d_GL(90, 0));
-            ms[2] = UtilMatr.matrix(new Point3d_GL(0 , -L1), new Point3d_GL(0, 180, 0));
+            ms[2] = UtilMatr.matrix(new Point3d_GL(0, -L1), new Point3d_GL(0, 180, 0));
             ms[3] = UtilMatr.matrix(new Point3d_GL(0), new Point3d_GL(0, 0, 90)) * UtilMatr.matrix(new Point3d_GL(0, -L1 - L2), new Point3d_GL(0)) * UtilMatr.matrix(new Point3d_GL(), new Point3d_GL(0, 180, 0));
             ms[4] = UtilMatr.matrix(new Point3d_GL(0), new Point3d_GL(0, 0, 90)) * UtilMatr.matrix(new Point3d_GL(0, -L1 - L2 - L3), new Point3d_GL(0)) * UtilMatr.matrix(new Point3d_GL(), new Point3d_GL(0, 180, 0));
             ms[5] = UtilMatr.matrix(new Point3d_GL(0), new Point3d_GL(90)) * UtilMatr.matrix(new Point3d_GL(0, -L1 - L2 - L3, L4), new Point3d_GL(0)) * UtilMatr.matrix(new Point3d_GL(), new Point3d_GL(0, 0, 0));
@@ -677,8 +677,9 @@ namespace opengl3
             var eye = UtilMatr.eye_matr(4);
             tool_frame_real = graphic.addFrame(eye, tool_frame_len, "tool_frame_real"); models_name.Add(tool_frame_real);
             tool_frame_virt = graphic.addFrame(eye, tool_frame_len, "tool_frame_virt"); models_name.Add(tool_frame_virt);
+            force_arrow = add_force_arrow(graphic);
 
-            set_conf_robot_pulse(new double[] { 0, 0, 0, 0, 0, 0 },true,false);
+            set_conf_robot_pulse(new double[] { 0, 0, 0, 0, 0, 0 }, true, false);
             set_conf_robot_pulse(new double[] { 0, 0, 0, 0, 0, 0 }, true, true);
             //GL1.buffersGl.setTranspobj("t2", 0);
 
@@ -687,22 +688,23 @@ namespace opengl3
         {
             for (int i = 0; i <= 7; i++)
             {
-                if(cur_scene == NavigSys.SceneType.camera1) 
+                if (cur_scene == NavigSys.SceneType.camera1)
                 {
-                    graphic.buffersGl.setMatrobj(virt_robot_name[i], 0, UtilMatr.to_matrix(M_base_in_world)* qms_virt[i] );
-                    graphic.buffersGl.setMatrobj(real_robot_name[i], 0, UtilMatr.to_matrix(M_base_in_world)* qms[i] );
+                    graphic.buffersGl.setMatrobj(virt_robot_name[i], 0, UtilMatr.to_matrix(M_base_in_world) * qms_virt[i]);
+                    graphic.buffersGl.setMatrobj(real_robot_name[i], 0, UtilMatr.to_matrix(M_base_in_world) * qms[i]);
                 }
                 else
                 {
                     graphic.buffersGl.setMatrobj(virt_robot_name[i], 0, qms_virt[i]);
                     graphic.buffersGl.setMatrobj(real_robot_name[i], 0, qms[i]);
-                }    
+                }
             }
 
             // оси инструмента: фланец (прямая кинематика) * инструмент во фланце
             var base_m = cur_scene == NavigSys.SceneType.camera1 && M_base_in_world != null ? M_base_in_world : UtilMatr.eye_matr(4);
             set_tool_frame(graphic, tool_frame_real, base_m, q_real, q_real_rad);
             set_tool_frame(graphic, tool_frame_virt, base_m, q_virt, q_virt_rad);
+            set_force_arrow(graphic, base_m, visible);
 
             for (int i = 0; i < models_name.Count; i++)
             {
@@ -717,6 +719,46 @@ namespace opengl3
         string tool_frame_real, tool_frame_virt;
         double[] q_real, q_virt;
         bool q_real_rad = true, q_virt_rad = true;
+
+        // ---- вектор усилия на сверле (сверлильный узел): стрелка от кончика вдоль оси инструмента ----
+        string force_arrow;
+        /// <summary>длина стрелки, мм: + усилие сжатия (материал давит на сверло) - стрелка от кончика назад к фланцу</summary>
+        public double force_arrow_len_mm = 0;
+        /// <summary>положение подачи, мм: кончик сдвинут вдоль Z инструмента от точки инструмента</summary>
+        public double force_arrow_tip_mm = 0;
+        public bool force_arrow_visible = false;
+
+        static string add_force_arrow(GraphicGL graphic)
+        {
+            // единичная стрелка вдоль +Z (длина 1, наконечник 3 мм поперёк) - растягивается матрицей по Z
+            double h = 3, z = 0.8;
+            var ps = new Point3d_GL[]
+            {
+                new Point3d_GL(0, 0, 0), new Point3d_GL(0, 0, 1),
+                new Point3d_GL(0, 0, 1), new Point3d_GL(h, 0, z),
+                new Point3d_GL(0, 0, 1), new Point3d_GL(-h, 0, z),
+                new Point3d_GL(0, 0, 1), new Point3d_GL(0, h, z),
+                new Point3d_GL(0, 0, 1), new Point3d_GL(0, -h, z),
+            };
+            var name = graphic.addLineMesh(ps, new Color3d_GL(1.0, 0.5, 0.0), "drill_force_arrow");
+            graphic.buffersGl.setVisibleobj(name, false);
+            return name;
+        }
+
+        void set_force_arrow(GraphicGL graphic, Matrix<double> base_m, bool visible)
+        {
+            if (force_arrow == null) return;
+            bool show = visible && force_arrow_visible && q_real != null && q_real.Length >= 6 && Math.Abs(force_arrow_len_mm) > 0.5;
+            graphic.buffersGl.setVisibleobj(force_arrow, show);
+            if (!show) return;
+            var M = flange_in_base(q_real, q_real_rad);
+            if (M == null) return;
+            if (M_tool_in_flange != null) M = M * M_tool_in_flange;
+            var T = UtilMatr.eye_matr(4);
+            T[2, 3] = force_arrow_tip_mm;            // кончик сверла при текущем положении подачи
+            T[2, 2] = -force_arrow_len_mm;           // растяжение по Z, знак: сжатие - назад к фланцу
+            graphic.buffersGl.setMatrobj(force_arrow, 0, UtilMatr.to_matrix(base_m * M * T));
+        }
 
         void set_tool_frame(GraphicGL graphic, string name, Matrix<double> base_m, double[] q, bool rad)
         {
@@ -769,21 +811,21 @@ namespace opengl3
         Matrix4x4f[] qms = new Matrix4x4f[8];
         string real_robot_models = "ax_";
         string virt_robot_models = "ax_virt_";
-        public void set_conf_robot_pulse(double[] q, bool rad = true,bool virt = false)
+        public void set_conf_robot_pulse(double[] q, bool rad = true, bool virt = false)
         {
             //Matrix<double> M_base_in_world = null,
-           //var q = new double[6];
-           if(q==null || q.Length <6) return;
-           if(!virt)
+            //var q = new double[6];
+            if (q == null || q.Length < 6) return;
+            if (!virt)
             {
                 cur_ang = q;
                 q_real = (double[])q.Clone(); q_real_rad = rad;
             }
-           else
+            else
             {
                 q_virt = (double[])q.Clone(); q_virt_rad = rad;
             }
-           Matrix4x4f base_matrix = Matrix4x4f.Identity;
+            Matrix4x4f base_matrix = Matrix4x4f.Identity;
             if (M_base_in_world != null)
             {
                 base_matrix = UtilMatr.to_matrix(M_base_in_world);
@@ -803,7 +845,7 @@ namespace opengl3
                 }
                 else
                 {
-                    qms[i] =  mq * ms[i];
+                    qms[i] = mq * ms[i];
                 }
 
             }
@@ -902,7 +944,7 @@ namespace opengl3
             var posrob = new RobotFrame(new Pose(qs, false), robotType);
             //test_handeye(marker_frame, posrob.getMatrix());
             cur_turn = RobotFrame.get_current_turn(qs, robotType, false);
-            if(cur_turn<0 ) return null;
+            if (cur_turn < 0) return null;
             //var prop_M_flange_in_marker = new RobotFrame(55, 55, -30, 0.0, 0.0, 1.57).getMatrix();
             var prop_M_base_in_world = NavigSys.set_prop_pos_robot(marker_frame, posrob.getMatrix(), prop_M_flange_in_marker);
             M_base_in_world = prop_M_base_in_world;
@@ -919,24 +961,24 @@ namespace opengl3
             {
                 gen_Ms_flange_in_base[i] = prop_M_world_in_base * gen_Ms_frames_in_world[i] * prop_M_flange_in_marker;
                 var delt_cam_matr = UtilOpenCV.inv(m_prev) * gen_Ms_flange_in_base[i];
-                Console.WriteLine( NavigSys.dist_matrix(delt_cam_matr));
+                Console.WriteLine(NavigSys.dist_matrix(delt_cam_matr));
                 m_prev = gen_Ms_flange_in_base[i].Clone();
 
 
                 var pose = RobotFrame.comp_inv_kinem_priv_rc5_real(new RobotFrame(gen_Ms_flange_in_base[i], robotType).frame, cur_turn);
-                poses_str[i] = pose_to_str(pose,true);
+                poses_str[i] = pose_to_str(pose, true);
             }
 
 
             return poses_str;
         }
 
-        public void get_prop_pos(double[] qs, Matrix<double> marker_frame, Matrix<double> M_flange_in_marker= null)
+        public void get_prop_pos(double[] qs, Matrix<double> marker_frame, Matrix<double> M_flange_in_marker = null)
         {
             var posrob = new RobotFrame(new Pose(qs, false), robotType);
             cur_turn = RobotFrame.get_current_turn(qs, robotType, false);
-            
-            if(M_flange_in_marker==null) M_flange_in_marker = new RobotFrame(55, 55, -30, 0.0, 0.0, 1.57).getMatrix();
+
+            if (M_flange_in_marker == null) M_flange_in_marker = new RobotFrame(55, 55, -30, 0.0, 0.0, 1.57).getMatrix();
             var _M_base_in_world = NavigSys.set_prop_pos_robot(marker_frame, posrob.getMatrix(), M_flange_in_marker);
             M_base_in_world = _M_base_in_world;
 
@@ -972,7 +1014,7 @@ namespace opengl3
                 pose_str = pose_str.Split('\n')[0];
             }
 
-            
+
             return pose_str;
         }
         public static string pose_to_str(double[] pose, bool rad = true)
@@ -1131,7 +1173,7 @@ namespace opengl3
                     move = false;
                     Console.WriteLine("handler_move dist<0");
                 }
-                if (dist_dest<pose_err)
+                if (dist_dest < pose_err)
                 {
                     move = false;
                     Console.WriteLine("dist_dest<pose_err");
@@ -1145,22 +1187,22 @@ namespace opengl3
                         Console.WriteLine("cur_ang_dest == null");
                         move = false;
                     }
-                        
+
 
                     if (move)
                     {
 
                         //Console.WriteLine(" posec " + pose_to_str(cur_ang_dest,false));
-                       // Console.WriteLine(" posed " + pose_to_str(pose_dest, false));
-                        send_navig_robot(" pose " + pose_to_str(cur_ang_dest,false));
+                        // Console.WriteLine(" posed " + pose_to_str(pose_dest, false));
+                        send_navig_robot(" pose " + pose_to_str(cur_ang_dest, false));
 
 
                     }
-                    
+
                 }
-                
+
             }
-            if(!move)
+            if (!move)
             {
                 cur_ang_dest = cur_ang;
             }
@@ -1169,12 +1211,12 @@ namespace opengl3
 
         public static double[] angles_sum(double[] pose1, double[] pose2)
         {
-            if(pose1== null || pose2 == null) return null;
+            if (pose1 == null || pose2 == null) return null;
             if (pose1.Length != pose2.Length) return null;
             var pose_sum = new double[pose1.Length];
-            for(int i=0; i< pose1.Length; i++)
+            for (int i = 0; i < pose1.Length; i++)
             {
-                pose_sum[i]= pose1[i] + pose2[i];
+                pose_sum[i] = pose1[i] + pose2[i];
             }
             return pose_sum;
         }
@@ -1193,7 +1235,7 @@ namespace opengl3
         {
             if (pose_cur == null || pose_dest == null) return null;
             if (pose_cur.Length != pose_dest.Length) return null;
-            if(max_delt <= 0) return null;
+            if (max_delt <= 0) return null;
 
             var delt_full = new double[pose_cur.Length];
             double max_d = 0;
@@ -1204,11 +1246,12 @@ namespace opengl3
                 if (delt_cur > max_d) max_d = delt_cur;
 
             }
-            if (max_d > max_delt){
+            if (max_d > max_delt)
+            {
                 var k = max_delt / max_d;
                 for (int i = 0; i < delt_full.Length; i++)
                 {
-                    delt_full[i] = k* delt_full[i];
+                    delt_full[i] = k * delt_full[i];
                 }
 
             }
@@ -1229,8 +1272,8 @@ namespace opengl3
         public int size_circle = 1;
         public Point3d_GL[] ps_near;
         public Point3d_GL[] ps_far;
-        
-        static public  NavigMarker get_marker_p1v2(int ind)
+
+        static public NavigMarker get_marker_p1v2(int ind)
         {
             var marker = new NavigMarker();
 
@@ -1250,12 +1293,12 @@ namespace opengl3
     {
         public NavigMarker marker;
         public enum ToolType { tp4_v1, tp1_v1 };
-        public enum ToolFuncType { Registr, Model , Other};
+        public enum ToolFuncType { Registr, Model, Other };
         public Point3d_GL[] ps;
         public List<Point3d_GL> trace_tcp = new List<Point3d_GL>();
         int[] inds;
         int[] ind_aruco;
-        int aruco_corner_num=4;
+        int aruco_corner_num = 4;
         int aruco_number = 0;
         public ToolFuncType toolfunc = ToolFuncType.Other;
 
@@ -1274,7 +1317,7 @@ namespace opengl3
         public string name_3d_model_debug = "new_debug_tool";
         public string path_3d_model_debug = null;
         public string name_3d_model_trace_tcp = "new_trace_tcp";
-        
+
         public Matrix<double> matrix_tcp = UtilMatr.eye_matr(4);
         public ToolType tool_type;
         public List<List<Point3d_GL>> ps_for_registr = new List<List<Point3d_GL>>();
@@ -1315,20 +1358,20 @@ namespace opengl3
                                 new Point3d_GL(matrix_model[0, 3], matrix_model[1, 3], matrix_model[2, 3]), // ps[4] — TCP, нужен для регистрации
                                 o };                                                              // ps[5] — начало системы инструмента
         }
-         
-        public NavigTool(int[] _inds, ToolType _tool_type,string _name_3d_model=null, string _path_3d_model = null, Matrix<double> _matrix_model_debug = null, string _path_3d_model_debug = null) 
+
+        public NavigTool(int[] _inds, ToolType _tool_type, string _name_3d_model = null, string _path_3d_model = null, Matrix<double> _matrix_model_debug = null, string _path_3d_model_debug = null)
         {
             if (_inds == null) { Console.WriteLine("NavigTool _inds == null"); return; }
             aruco_number = _inds.Length;
             inds = new int[aruco_number];
-            for (int i =0; i<_inds.Length;i++)
+            for (int i = 0; i < _inds.Length; i++)
             {
                 inds[i] = _inds[i];
             }
             tool_type = _tool_type;
             if (_tool_type == ToolType.tp4_v1)
             {
-                if (aruco_number != 4)  Console.WriteLine("NavigTool inds.Length != 4 for ToolType.tp4_v1");
+                if (aruco_number != 4) Console.WriteLine("NavigTool inds.Length != 4 for ToolType.tp4_v1");
             }
             if (_tool_type == ToolType.tp1_v1)
             {
@@ -1388,7 +1431,7 @@ namespace opengl3
             {
                 max_ind = Math.Max(max_ind, inds[i]);
             }
-            var table = new int [max_ind+1];
+            var table = new int[max_ind + 1];
             for (int i = 0; i < inds.Length; i++)
             {
                 table[inds[i]] = i;
@@ -1398,8 +1441,8 @@ namespace opengl3
         public double calibrate_markers(Point3d_GL[][][] ps_cal)//detect markerspos relative p1  //ps not filterd
         {
             var ps = filter_ps_array(ps_cal);
-            if(ps == null ) return -1;
-            if(ps.Length <4 ) return -1;
+            if (ps == null) return -1;
+            if (ps.Length < 4) return -1;
 
 
             return 0;
@@ -1421,7 +1464,7 @@ namespace opengl3
 
             var p_cenr = find_center_sphere_4p(ps_calc)[0];
 
-            var p_cenr_2 = find_center_sphere_4p(ps_calc.GetRange(1,4))[0];
+            var p_cenr_2 = find_center_sphere_4p(ps_calc.GetRange(1, 4))[0];
 
 
             //Console.WriteLine("p_cenr: " + p_cenr);
@@ -1457,7 +1500,7 @@ namespace opengl3
             tcp_aver = tcp_aver / ps_count;
             var p_err = new Point3d_GL();
 
-            for (int i = 0;i < ps_count;i++)
+            for (int i = 0; i < ps_count; i++)
             {
                 var p_i = new Point3d_GL(
                     Math.Abs(tcp_aver[0, 3] - tcp_list[i][0, 3]),
@@ -1467,7 +1510,7 @@ namespace opengl3
             }
 
 
-            Console.WriteLine("Navig_calib p_err x y z: " + p_err/ps_count);
+            Console.WriteLine("Navig_calib p_err x y z: " + p_err / ps_count);
 
 
 
@@ -1622,10 +1665,10 @@ namespace opengl3
             return 0;
         }
 
-        public Matrix<double> get_frame(Point3d_GL[][] ps_finded,bool filtered = false)//ps not filterd
+        public Matrix<double> get_frame(Point3d_GL[][] ps_finded, bool filtered = false)//ps not filterd
         {
-            var ps = filter_ps( ps_finded);
-            if (!check_aruko_ps(ps)) { return null; } 
+            var ps = filter_ps(ps_finded);
+            if (!check_aruko_ps(ps)) { return null; }
             if (tool_type == ToolType.tp4_v1)
             {
                 return get_frame_tr4_v1(ps);
@@ -1643,7 +1686,7 @@ namespace opengl3
             if (tool_type == ToolType.tp4_v1)
             {
                 get_frame_tr4_v1(ps);
-                return  matrix_model;
+                return matrix_model;
             }
             if (tool_type == ToolType.tp1_v1)
             {
@@ -1684,18 +1727,18 @@ namespace opengl3
 
             if (tool_type == ToolType.tp4_v1)
             {
-                matrix_model = matrix_frame * matrix_tcp ;
+                matrix_model = matrix_frame * matrix_tcp;
             }
             matrix_model_inv = matrix_model.Clone();
             CvInvoke.Invert(matrix_model, matrix_model_inv, DecompMethod.LU);
 
-            ps = new Point3d_GL[] { p0, p1, p2, p3,new Point3d_GL(matrix_model[0,3], matrix_model[1, 3], matrix_model[2, 3]) };
+            ps = new Point3d_GL[] { p0, p1, p2, p3, new Point3d_GL(matrix_model[0, 3], matrix_model[1, 3], matrix_model[2, 3]) };
             return matrix_frame;
         }
 
         int problem_counter = 0;
         int problem_max_count = 10;
-        public Matrix<double> get_frame_tr1_v1(Point3d_GL[][] ps_finded,bool filtered = false)//ps filterd
+        public Matrix<double> get_frame_tr1_v1(Point3d_GL[][] ps_finded, bool filtered = false)//ps filterd
         {
             var p0 = ps_finded[0][0];
             var p1 = ps_finded[0][3];
@@ -1705,17 +1748,17 @@ namespace opengl3
 
             var matrix_shift = UtilMatr.matrix_cv(new Point3d_GL(0, 0, -36.1), new Point3d_GL());
 
-            var matrix_cur =  RobotFrame.matrix_basis_from_ps_frame(new Point3d_GL[] { p0, p1, p3,( p1 + p3) / 2 })* matrix_shift;
+            var matrix_cur = RobotFrame.matrix_basis_from_ps_frame(new Point3d_GL[] { p0, p1, p3, (p1 + p3) / 2 }) * matrix_shift;
 
-           // Console.WriteLine("dist: " + (p0 - p2).magnitude() + " " + (p0 - p1).magnitude() + " " + (p1 - p2).magnitude());
+            // Console.WriteLine("dist: " + (p0 - p2).magnitude() + " " + (p0 - p1).magnitude() + " " + (p1 - p2).magnitude());
             //gauss_matrix(matrix_cur,filtered);
             matrix_frame = matrix_cur;
             matrix_frame_inv = matrix_frame.Clone();
-            CvInvoke.Invert(matrix_frame, matrix_frame_inv, DecompMethod.LU); 
+            CvInvoke.Invert(matrix_frame, matrix_frame_inv, DecompMethod.LU);
             matrix_model = matrix_frame * matrix_tcp;
             matrix_model_inv = matrix_model.Clone();
             CvInvoke.Invert(matrix_model, matrix_model_inv, DecompMethod.LU);
-           
+
             ps = new Point3d_GL[] { p0, p1, p2, p3,
                 new Point3d_GL(matrix_model[0, 3], matrix_model[1, 3], matrix_model[2, 3]),
                 new Point3d_GL(matrix_frame[0, 3], matrix_frame[1, 3], matrix_frame[2, 3]),
@@ -1727,12 +1770,12 @@ namespace opengl3
             ps_l.AddRange(ps_ext);
             ps = ps_l.ToArray();*/
 
-            
+
 
             return matrix_frame;
         }
 
-        void gauss_matrix(Matrix<double> matrix_cur,bool filtered)
+        void gauss_matrix(Matrix<double> matrix_cur, bool filtered)
         {
             if (matrix_frame != null && filtered && ps != null && ps.Length > 4)
             {
@@ -1771,39 +1814,39 @@ namespace opengl3
         static Point3d_GL[] gen_3d_ps_other_corners(Point3d_GL pc, double marker_size, double corner_lin_dist, Matrix<double> matrix_frame)
         {
             var ps_marker = new Point3d_GL[] { new Point3d_GL(0, 0, 0), new Point3d_GL(marker_size, 0, 0), new Point3d_GL(marker_size, marker_size, 0), new Point3d_GL(0, marker_size, 0) };
-            var pc_marker = new Point3d_GL(marker_size/2, marker_size / 2, 0);
+            var pc_marker = new Point3d_GL(marker_size / 2, marker_size / 2, 0);
             var ps_corn = Point3d_GL.add_arr(ps_marker, pc - pc_marker);
 
-            var ps_corn_x = Point3d_GL.add_arr(ps_corn, new Point3d_GL(corner_lin_dist,0,0));
-            var ps_corn_y = Point3d_GL.add_arr(ps_corn, new Point3d_GL( 0, corner_lin_dist, 0));
+            var ps_corn_x = Point3d_GL.add_arr(ps_corn, new Point3d_GL(corner_lin_dist, 0, 0));
+            var ps_corn_y = Point3d_GL.add_arr(ps_corn, new Point3d_GL(0, corner_lin_dist, 0));
             var ps_corn_xy = Point3d_GL.add_arr(ps_corn, new Point3d_GL(corner_lin_dist, corner_lin_dist, 0));
 
             var ps_l = new List<Point3d_GL>();
             ps_l.AddRange(ps_corn_x);
             ps_l.AddRange(ps_corn_y);
             ps_l.AddRange(ps_corn_xy);
-            var ps_arr = Point3d_GL.multMatr( ps_l.ToArray() , matrix_frame);
+            var ps_arr = Point3d_GL.multMatr(ps_l.ToArray(), matrix_frame);
             return ps_arr;
         }
 
         Point3d_GL[][][] filter_ps_array(Point3d_GL[][][] ps)
-         {
+        {
             var ps_filtr = new List<Point3d_GL[][]>();
-            for(int i = 0; i < ps.Length; i++)
+            for (int i = 0; i < ps.Length; i++)
             {
                 var frame_ps_filtr = filter_ps(ps[i]);
 
-                if(check_aruko_ps(frame_ps_filtr))
+                if (check_aruko_ps(frame_ps_filtr))
                 {
                     ps_filtr.Add(frame_ps_filtr);
-                }                
+                }
             }
             return ps_filtr.ToArray();
         }
 
         Point3d_GL[][] filter_ps(Point3d_GL[][] ps)
         {
-            if(ps==null) return null;
+            if (ps == null) return null;
             var ps_filtr = new Point3d_GL[aruco_number][];
             for (int i = 0; i < ps_filtr.Length; i++)
             {
@@ -1816,9 +1859,9 @@ namespace opengl3
 
             }
 
-            for (int i = 0; i< ps.Length; i++)
+            for (int i = 0; i < ps.Length; i++)
             {
-                if (ps[i]!=null && ps[i].Length!=0)
+                if (ps[i] != null && ps[i].Length != 0)
                 {
                     var cur_aruco_ind = ps[i][0].ind;
                     if (inds.Contains(cur_aruco_ind))
@@ -1832,7 +1875,7 @@ namespace opengl3
                         }
                     }
                 }
-                
+
             }
 
 
@@ -1842,11 +1885,11 @@ namespace opengl3
 
         static bool check_aruko_ps(Point3d_GL[][] ps)
         {
-            if(ps==null) return false;
+            if (ps == null) return false;
             bool check_done = true;
             for (int i = 0; i < ps.Length; i++)
             {
-                if(ps[i]!=null)
+                if (ps[i] != null)
                 {
                     for (int j = 0; j < ps[i].Length; j++)
                     {
@@ -1865,9 +1908,9 @@ namespace opengl3
         }
 
 
-        public void add_point_for_registr(int ind_p,Point3d_GL p)
+        public void add_point_for_registr(int ind_p, Point3d_GL p)
         {
-            if(ind_p<ps_for_registr.Count)
+            if (ind_p < ps_for_registr.Count)
             {
                 ps_for_registr[ind_p].Add(p * matrix_frame_inv);
             }
@@ -1884,7 +1927,7 @@ namespace opengl3
 
         public Point3d_GL[] get_points_for_registr_draw()
         {
-          return Point3d_GL.multMatr(Point3d_GL.unifPoints2d(ps_for_registr).ToArray(), matrix_model);
+            return Point3d_GL.multMatr(Point3d_GL.unifPoints2d(ps_for_registr).ToArray(), matrix_model);
         }
         List<string> models_name = new List<string>();
         public void init_draw_model_3d(GraphicGL graphic, NavigSys.SceneType cur_scene)
@@ -1893,7 +1936,7 @@ namespace opengl3
             if (path_3d_model != null) { name_3d_model = graphic.add_buff_gl(new Model3d(path_3d_model), PrimitiveType.Triangles, name_3d_model); models_name.Add(name_3d_model); }
             if (path_3d_model_debug != null) { name_3d_model_debug = graphic.add_buff_gl(new Model3d(path_3d_model_debug), PrimitiveType.Triangles, name_3d_model_debug); models_name.Add(name_3d_model_debug); }
         }
-        public void draw_model_3d(GraphicGL graphic, NavigSys.SceneType cur_scene,bool visible)
+        public void draw_model_3d(GraphicGL graphic, NavigSys.SceneType cur_scene, bool visible)
         {
 
             if (matrix_model != null && name_3d_model != null) graphic.buffersGl.setMatrobj(name_3d_model, 0, UtilMatr.to_matrix(matrix_model));
@@ -1922,7 +1965,7 @@ namespace opengl3
 
     public class NavigSys
     {
-        public enum SceneType {  model3d, camera1 };
+        public enum SceneType { model3d, camera1 };
         int aruko_max_ind = 1;
 
         //objs-------------------------------------------------
@@ -1947,9 +1990,9 @@ namespace opengl3
         public SceneType sceneType = SceneType.model3d;
 
         //cams-------------------------------------------------
-       /* public int cam1_ind = 1;
-        public int cam2_ind = 0;
-        public int cam3_ind = 2;*/
+        /* public int cam1_ind = 1;
+         public int cam2_ind = 0;
+         public int cam3_ind = 2;*/
 
         public int cam1_ind = 2;
         public int cam2_ind = 0;
@@ -1960,28 +2003,28 @@ namespace opengl3
 
         public NavigSys()
         {
-            targets = new List<NavigTarget> ();
-            
+            targets = new List<NavigTarget>();
+
         }
 
-        static public bool refine_marker(NavigMarker marker, ref System.Drawing.PointF[][] ps,ref Mat im)
+        static public bool refine_marker(NavigMarker marker, ref System.Drawing.PointF[][] ps, ref Mat im)
         {
             //im is gray
             var psf = PointF.toPointF(ps[marker.ind]);
-            var ps_near = WarpWithSurroundingsPs_v2(ref im, psf,marker.marker_size_mm, marker.near_dist , marker.size_circle,  true);
+            var ps_near = WarpWithSurroundingsPs_v2(ref im, psf, marker.marker_size_mm, marker.near_dist, marker.size_circle, true);
             var p0 = PointF.centr_mass(ps_near);
             if (ps_near == null) { return false; }
-            var ps_far = WarpWithSurroundingsPs_v2(ref im, ps_near, marker.near_dist*2, marker.far_dist,(int)(3* marker.near_dist * marker.size_circle/ marker.near_dist), false);
+            var ps_far = WarpWithSurroundingsPs_v2(ref im, ps_near, marker.near_dist * 2, marker.far_dist, (int)(3 * marker.near_dist * marker.size_circle / marker.near_dist), false);
             if (ps_far == null) { return false; }
             var ps_refine = new PointF[]
             {      p0 ,
                 ps_far[2],
                 ps_far[1],
                 ps_far[0],
-                
+
             };
-            ps[marker.ind] = PointF.toSystemPoint(ps_refine) ;
-            if(im.NumberOfChannels!=3)
+            ps[marker.ind] = PointF.toSystemPoint(ps_refine);
+            if (im.NumberOfChannels != 3)
             {
                 CvInvoke.CvtColor(im, im, ColorConversion.Gray2Bgr);
             }
@@ -1994,13 +2037,13 @@ namespace opengl3
             return true;
         }
 
-        public System.Drawing.PointF[][] navigation_processing_get_points2d_3cam(ref Mat _mat,int cam_ind )
+        public System.Drawing.PointF[][] navigation_processing_get_points2d_3cam(ref Mat _mat, int cam_ind)
         {
 
             var points2d = new System.Drawing.PointF[aruko_max_ind][];
             var mat_orig = stereo.stereoCamera.cameraCVs[cam_ind].undist(_mat.Clone());
             var _mat_out = get_aruco_info(mat_orig, ref points2d);
-            
+
             for (int i = 0; i < tools.Length; i++)
             {
                 if (tools[i].marker != null)
@@ -2012,7 +2055,7 @@ namespace opengl3
             return points2d;
         }
 
-        public Point3d_GL[][] navigation_processing_get_points3d_3cam(System.Drawing.PointF[][] points2d_1, System.Drawing.PointF[][] points2d_2, System.Drawing.PointF[][] points2d_3,Mat mat1 = null, Mat mat2 = null, Mat mat3 = null)
+        public Point3d_GL[][] navigation_processing_get_points3d_3cam(System.Drawing.PointF[][] points2d_1, System.Drawing.PointF[][] points2d_2, System.Drawing.PointF[][] points2d_3, Mat mat1 = null, Mat mat2 = null, Mat mat3 = null)
         {
             if (points2d_1 == null || points2d_2 == null || points2d_3 == null) return null;
             if (points2d_1.Length != points2d_2.Length || points2d_1.Length != points2d_3.Length) return null;
@@ -2021,16 +2064,16 @@ namespace opengl3
             {
                 if (points2d_1[i] != null && points2d_2[i] != null && points2d_3[i] != null)
                 {
-                    if (points2d_1[i].Length != 0 && points2d_2[i].Length != 0 && points2d_3[i].Length != 0 )
+                    if (points2d_1[i].Length != 0 && points2d_2[i].Length != 0 && points2d_3[i].Length != 0)
                     {
 
-                        
-                        points3d[i] = stereo.stereoCamera.comp_points_3d_3cam(points2d_1[i], points2d_2[i], points2d_3[i], i);
-                        
 
-                        if(i==4)
+                        points3d[i] = stereo.stereoCamera.comp_points_3d_3cam(points2d_1[i], points2d_2[i], points2d_3[i], i);
+
+
+                        if (i == 4)
                         {
-                           // Console.WriteLine(" " + points3d[i][2].x + " " + points3d[i][2].y + " " + points3d[i][2].z + " ");
+                            // Console.WriteLine(" " + points3d[i][2].x + " " + points3d[i][2].y + " " + points3d[i][2].z + " ");
                             //UtilOpenCV.drawPoints(_mat_out1, PointF.toPoint(points_aruco1[i]), 255, 255, 0, 7, true);
                             //UtilOpenCV.drawPoints(_mat_out2, PointF.toPoint(points_aruco2[i]), 255, 255, 0, 7, true);
 
@@ -2060,7 +2103,7 @@ namespace opengl3
                 }
             }
 
-            
+
             return points3d;
         }
 
@@ -2130,13 +2173,13 @@ namespace opengl3
             return points3d_aruco;
         }
 
-        public static Mat WarpArucoArucoWithSurroundings(Mat image, int markerId, int markerOutputSize = 100,double marginFactor = 10,Dictionary.PredefinedDictionaryName dictionary = Dictionary.PredefinedDictionaryName.Dict4X4_50,Gray backgroundColor = default)
+        public static Mat WarpArucoArucoWithSurroundings(Mat image, int markerId, int markerOutputSize = 100, double marginFactor = 10, Dictionary.PredefinedDictionaryName dictionary = Dictionary.PredefinedDictionaryName.Dict4X4_50, Gray backgroundColor = default)
         {
             if (marginFactor < 0)
                 throw new ArgumentException("marginFactor должно быть >= 0.", nameof(marginFactor));
 
-           // if (backgroundColor == default)
-                backgroundColor = new Gray(0d);
+            // if (backgroundColor == default)
+            backgroundColor = new Gray(0d);
 
             // 1. Детектируем маркеры
             var arucoDict = new Dictionary(dictionary);
@@ -2187,7 +2230,7 @@ namespace opengl3
 
             return warpedMat;
         }
-        
+
         public static Mat WarpWithSurroundings(Mat image, System.Drawing.PointF[] srcPoints, int markerOutputSize = 100, double marginFactor = 10, Dictionary.PredefinedDictionaryName dictionary = Dictionary.PredefinedDictionaryName.Dict4X4_50, Gray backgroundColor = default)
         {
             // 3. Вычисляем размер выходного изображения и координаты маркера в центре
@@ -2212,22 +2255,22 @@ namespace opengl3
             return warpedMat;
         }
 
-        public static PointF[] WarpWithSurroundingsPs(ref Mat image, PointF[] srcPoints,double internal_size, double external_size, int markerOutputSize, bool negativ = true, Dictionary.PredefinedDictionaryName dictionary = Dictionary.PredefinedDictionaryName.Dict4X4_50, Gray backgroundColor = default)
+        public static PointF[] WarpWithSurroundingsPs(ref Mat image, PointF[] srcPoints, double internal_size, double external_size, int markerOutputSize, bool negativ = true, Dictionary.PredefinedDictionaryName dictionary = Dictionary.PredefinedDictionaryName.Dict4X4_50, Gray backgroundColor = default)
         {
             if (srcPoints == null) return null;
-            if (srcPoints.Length!=4) return null;
+            if (srcPoints.Length != 4) return null;
             //var orig_image = image.Clone();
             if (image.NumberOfChannels == 3)
             {
                 CvInvoke.CvtColor(image, image, ColorConversion.Bgr2Gray);
             }
             if (internal_size == 0) return null;
-            var k_pix = markerOutputSize/internal_size ;
-            int board = (int)((external_size+ internal_size /2)* k_pix);
+            var k_pix = markerOutputSize / internal_size;
+            int board = (int)((external_size + internal_size / 2) * k_pix);
 
 
             // 3. Вычисляем размер выходного изображения и координаты маркера в центре
-            int outputSize = markerOutputSize + 2*board;
+            int outputSize = markerOutputSize + 2 * board;
             //var size_warp = 
 
             System.Drawing.PointF[] dstPoints = new System.Drawing.PointF[]
@@ -2240,7 +2283,7 @@ namespace opengl3
 
 
             var pc = new PointF(outputSize / 2, outputSize / 2);
-            Mat homography = CvInvoke.FindHomography(PointF.toSystemPoint( srcPoints), dstPoints, RobustEstimationAlgorithm.Ransac);
+            Mat homography = CvInvoke.FindHomography(PointF.toSystemPoint(srcPoints), dstPoints, RobustEstimationAlgorithm.Ransac);
             Mat warpedMat = new Mat();
             MCvScalar borderColor = new MCvScalar(backgroundColor.Intensity);
             var homography_inv = homography.Clone();
@@ -2254,10 +2297,10 @@ namespace opengl3
 
             CvInvoke.GaussianBlur(im1, im1, new Size(13, 13), -1);
             CvInvoke.AdaptiveThreshold(im1, im1, 255, AdaptiveThresholdType.MeanC, ThresholdType.BinaryInv, 13, 13);
-            
-            
-            var x_pred = (external_size ) * k_pix;
-            var y_pred = (external_size ) * k_pix; 
+
+
+            var x_pred = (external_size) * k_pix;
+            var y_pred = (external_size) * k_pix;
             var ps2d_predict = new PointF[]
             {
                 pc + new PointF((float)x_pred,(float)y_pred),
@@ -2265,33 +2308,33 @@ namespace opengl3
                 pc + new PointF((float)-x_pred,(float)-y_pred),
                 pc + new PointF((float)x_pred,(float)-y_pred),
             };
-            if(!negativ)
+            if (!negativ)
             {
-                ps2d_predict = new PointF[] { 
+                ps2d_predict = new PointF[] {
                     pc + new PointF(-(float)x_pred, 0),
                     pc + new PointF(-(float)x_pred, (float)y_pred),
                     pc + new PointF(0, (float)y_pred),
-                    
+
                 };
-                
+
             }
-            
+
 
             var ps_near = refine_contours(ps2d_predict, im1);
 
             //CvInvoke.CvtColor(warp_orig, warp_orig, ColorConversion.Gray2Bgr);
             //UtilOpenCV.drawPointsF(warp_orig, ps_near, 255, 0, 0, 3, true);
-            if(!negativ)
+            if (!negativ)
             {
-               // image = warp_orig;
+                // image = warp_orig;
             }
             //CvInvoke.Imshow("asd" + negativ, im1);
             //CvInvoke.WaitKey();
             if (ps_near == null) return null;
             var vpf_warp = new VectorOfPointF(PointF.toSystemPoint(ps_near));
 
-            ps_near = PointF.toPointF( CvInvoke.PerspectiveTransform( PointF.toSystemPoint(ps_near), homography_inv));
-           
+            ps_near = PointF.toPointF(CvInvoke.PerspectiveTransform(PointF.toSystemPoint(ps_near), homography_inv));
+
             /* CvInvoke.WarpPerspective(vpf_warp, vpf_warp, homography_inv, new Size(outputSize, outputSize),
                  Inter.Linear, Warp.Default, BorderType.Constant, borderColor);*/
 
@@ -2299,7 +2342,7 @@ namespace opengl3
 
 
 
-            return  ps_near;
+            return ps_near;
         }
 
         public static PointF[] WarpWithSurroundingsPs_v2(ref Mat image, PointF[] srcPoints, double internal_size, double external_size, int markerOutputSize, bool negativ = true, Dictionary.PredefinedDictionaryName dictionary = Dictionary.PredefinedDictionaryName.Dict4X4_50, Gray backgroundColor = default)
@@ -2334,7 +2377,7 @@ namespace opengl3
             Mat warpedMat = new Mat();
             MCvScalar borderColor = new MCvScalar(backgroundColor.Intensity);
             var homography_inv = homography.Clone();
-            if(homography_inv == null || homography_inv.GetData()==null) return null;
+            if (homography_inv == null || homography_inv.GetData() == null) return null;
             CvInvoke.Invert(homography_inv, homography_inv, DecompMethod.LU);
             CvInvoke.WarpPerspective(image, warpedMat, homography, new Size(outputSize, outputSize),
                 Inter.Linear, Warp.Default, BorderType.Constant, borderColor);
@@ -2370,14 +2413,14 @@ namespace opengl3
 
             var ps_near = refine_contours_v2(ps2d_predict, im1);
 
-           /* CvInvoke.CvtColor(warp_orig, warp_orig, ColorConversion.Gray2Bgr);
-            UtilOpenCV.drawPointsF(warp_orig, ps_near, 255, 0, 0, 3, true);
-            if (!negativ)
-            {
-                 image = warp_orig;
-            }
-            CvInvoke.Imshow("asd" + negativ, image);
-            CvInvoke.WaitKey();*/
+            /* CvInvoke.CvtColor(warp_orig, warp_orig, ColorConversion.Gray2Bgr);
+             UtilOpenCV.drawPointsF(warp_orig, ps_near, 255, 0, 0, 3, true);
+             if (!negativ)
+             {
+                  image = warp_orig;
+             }
+             CvInvoke.Imshow("asd" + negativ, image);
+             CvInvoke.WaitKey();*/
             if (ps_near == null) return null;
             var vpf_warp = new VectorOfPointF(PointF.toSystemPoint(ps_near));
 
@@ -2397,7 +2440,7 @@ namespace opengl3
         {
             var ps = new System.Drawing.PointF[pcs_predict.Length];
 
-            FindCircles.findCircles_v2(_mat_out1n,ref ps, new Size(5, 5), false);
+            FindCircles.findCircles_v2(_mat_out1n, ref ps, new Size(5, 5), false);
             var psc = PointF.toPointF(ps);
             var ps2_predict = pcs_predict;
             if (psc == null) return null;
@@ -2479,33 +2522,33 @@ namespace opengl3
 
             //var ps_result = PointF.toSystemPoint(ps2_predict);
 
-           /* UtilOpenCV.drawPointsF(_mat_out1n, ps2_predict, 255, 255, 255, 3, true);
-            CvInvoke.Imshow("asd", _mat_out1n);
-            CvInvoke.WaitKey();*/
+            /* UtilOpenCV.drawPointsF(_mat_out1n, ps2_predict, 255, 255, 255, 3, true);
+             CvInvoke.Imshow("asd", _mat_out1n);
+             CvInvoke.WaitKey();*/
             return ps2_predict;
         }
 
         public void navigation_processing_draw_points3d(Point3d_GL[] ps, ref Mat _mat_out1, ref Mat _mat_out2)
         {
-            
+
 
         }
 
-        public NavigTool precise_frame_comp( NavigTool tool, ref Mat _mat_out1,ref Mat _mat_out2)
+        public NavigTool precise_frame_comp(NavigTool tool, ref Mat _mat_out1, ref Mat _mat_out2)
         {
             if (tool.tool_type != NavigTool.ToolType.tp1_v1) return tool;
             var ps1 = precise_points_circles(tool, _mat_out1, 0);
             var ps2 = precise_points_circles(tool, _mat_out2, 1);
 
-            var ps3d  = stereo.stereoCamera.comp_points_3d(ps1, ps2);
+            var ps3d = stereo.stereoCamera.comp_points_3d(ps1, ps2);
             var ps_for_frame = new Point3d_GL[1][];
             if (ps3d == null) { return tool; }
-            if(ps3d.Length != 3) { return tool; }
+            if (ps3d.Length != 3) { return tool; }
             var p4 = Point3d_GL.centr_mass(new Point3d_GL[] { tool.ps[0], tool.ps[1], tool.ps[2], tool.ps[3] });
-            ps_for_frame[0] = new Point3d_GL[] { ps3d[1], ps3d[2],  ps3d[0], p4  };
+            ps_for_frame[0] = new Point3d_GL[] { ps3d[1], ps3d[2], ps3d[0], p4 };
 
             _mat_out1 = draw_points(ps_for_frame[0], _mat_out1, 0, new MCvScalar(255, 0, 0));
-           // _mat_out2 = draw_points(ps_for_frame[0], _mat_out2, 1, new MCvScalar(0, 255, 0));
+            // _mat_out2 = draw_points(ps_for_frame[0], _mat_out2, 1, new MCvScalar(0, 255, 0));
             tool.get_frame_tr1_v1(ps_for_frame);
 
 
@@ -2513,7 +2556,7 @@ namespace opengl3
         }
         public Mat draw_points(Point3d_GL[] ps, Mat _mat_out1, int ind, MCvScalar color)
         {
-            if(_mat_out1.NumberOfChannels != 3) { CvInvoke.CvtColor(_mat_out1, _mat_out1, ColorConversion.Gray2Bgr); }
+            if (_mat_out1.NumberOfChannels != 3) { CvInvoke.CvtColor(_mat_out1, _mat_out1, ColorConversion.Gray2Bgr); }
             var mat_orig = _mat_out1.Clone();
             if (ps == null || ps.Length == 0) return null;
             var ps_draw = new PointF[ps.Length];
@@ -2531,7 +2574,7 @@ namespace opengl3
                 }
                 var p2d_0 = stereo.stereoCamera.cameraCVs[ind].point2DfromCam(p3d_cam_0);
                 ps_draw[i] = new PointF(p2d_0.X, p2d_0.Y);
-                
+
 
             }
             _mat_out1 = UtilOpenCV.drawPointsF(_mat_out1, ps_draw, (int)color.V2, (int)color.V1, (int)color.V0, 4, true);
@@ -2550,7 +2593,7 @@ namespace opengl3
             {
 
                 var p3d_cam_0 = stereo.stereoCamera.cameraCVs[0].matrixSC * ps[i];
-                if(ind==1)
+                if (ind == 1)
                 {
                     p3d_cam_0 = stereo.stereoCamera.R_inv * p3d_cam_0;
                 }
@@ -2587,7 +2630,7 @@ namespace opengl3
             CvInvoke.FindContours(_mat_out1n, contours, hier, RetrType.Ccomp, ChainApproxMethod.ChainApproxSimple);
             //var conts = sameContours_cv(contours);
 
-           // CvInvoke.CvtColor(_mat_out1, _mat_out1, ColorConversion.Gray2Bgr);
+            // CvInvoke.CvtColor(_mat_out1, _mat_out1, ColorConversion.Gray2Bgr);
 
             contours = FindCircles.size_filter(contours, 20, 3800);
             contours = FindCircles.only_same_centres_illum(contours, 2);
@@ -2601,7 +2644,7 @@ namespace opengl3
 
             var ps2_predict = PointF.toPointF(ps2di_0_arr_c);
             if (psc == null) return null;
-            if (psc.Length==0) return null;
+            if (psc.Length == 0) return null;
 
             if (ps2_predict == null) return null;
             if (ps2_predict.Length == 0) return null;
@@ -2622,7 +2665,7 @@ namespace opengl3
                         j_min = j;
                         dist_min = cur_dist;
                     }
-                   
+
                 }
                 ps2_predict[i] = psc[j_min];
             }
@@ -2642,27 +2685,27 @@ namespace opengl3
             if (conts == null) return mat;
             if (conts != null) CvInvoke.DrawContours(mat, conts, -1, new MCvScalar(0, 255, 0), 1, LineType.EightConnected);
             Console.WriteLine("__________");
-            for (int i = 0; i<conts.Size;i++)
+            for (int i = 0; i < conts.Size; i++)
             {
                 var area = CvInvoke.ContourArea(conts[i]);
                 var cont_pc = FindCircles.findCentrCont(conts[i]);
                 var cont_fig = FindCircles.sumHuMom(conts[i]);
-                var cont_line = CvInvoke.ArcLength(conts[i],true);
-                var f2 = area/ cont_line;
+                var cont_line = CvInvoke.ArcLength(conts[i], true);
+                var f2 = area / cont_line;
                 //if(cont_fig < 0.17 && cont_fig > 0.15)
                 {
-                    var text = " f: " + Math.Round(10 * cont_fig, 2) + " f2: " + Math.Round(10 * f2, 2) + " area: " + Math.Round( area, 2);
+                    var text = " f: " + Math.Round(10 * cont_fig, 2) + " f2: " + Math.Round(10 * f2, 2) + " area: " + Math.Round(area, 2);
                     CvInvoke.PutText(mat, text, new System.Drawing.Point((int)cont_pc.X, (int)cont_pc.Y), FontFace.HersheyTriplex, 0.5, new MCvScalar(0, 0, 255));
                     CvInvoke.DrawMarker(mat, new System.Drawing.Point((int)cont_pc.X, (int)cont_pc.Y), new MCvScalar(255, 255, 0), MarkerTypes.Cross, 10);
                     Console.WriteLine(text);
                 }
-                
+
             }
             CvInvoke.PutText(mat, conts.Size.ToString(), new System.Drawing.Point(20, 30), FontFace.HersheyTriplex, 0.5, new MCvScalar(0, 0, 255));
             return mat;
         }
 
-        public static  Mat KeepInsidePolygonsAndFillOutside(Mat image, System.Drawing.Point[][] polygons, Bgr bgColor)
+        public static Mat KeepInsidePolygonsAndFillOutside(Mat image, System.Drawing.Point[][] polygons, Bgr bgColor)
         {
             if (image == null)
                 return image;
@@ -2705,7 +2748,7 @@ namespace opengl3
                     }
                 }
             }
-            return image; 
+            return image;
         }
 
 
@@ -2715,9 +2758,9 @@ namespace opengl3
         public bool registration_done = false;
         public int model_instrument = 1;
         public bool writing_registr_pos = false;
-        public NavigSys navigation_processing_get_scene(Point3d_GL[][] ps,bool real_time = true)
+        public NavigSys navigation_processing_get_scene(Point3d_GL[][] ps, bool real_time = true)
         {
-            for (int i = 0;i< tools.Length; i++)
+            for (int i = 0; i < tools.Length; i++)
             {
                 tools[i].get_frame(ps, real_time);
 
@@ -2727,7 +2770,7 @@ namespace opengl3
                     {
                         tools[i].add_point_for_registr(number_registr_point_current, tools[current_registration_instrument].ps[4]);
                     }
-                    
+
                 }
             }
             update_matrix_model_to_camera1();
@@ -2737,7 +2780,7 @@ namespace opengl3
             robot?.handler_move();
             return this;
         }
-        
+
         public NavigSys navigation_processing_set_scene_external(NavigVisionClient vis, int max_age_ms = 100)
         {
             for (int i = 0; i < tools.Length; i++)
@@ -2778,7 +2821,7 @@ namespace opengl3
         //public Matrix<double> matrix_model_to_camera1 = UtilMatr.eye_matr(4);
         public void update_matrix_model_to_camera1()
         {
-            if(registration_done)
+            if (registration_done)
             {
                 var check_inds = current_model_instrument < tools.Length && current_model_instrument >= 0 && current_registration_instrument < tools.Length && current_registration_instrument >= 0;
                 if (!check_inds) { Console.WriteLine("update_matrix_model_to_camera1 failed"); return; }
@@ -2827,7 +2870,7 @@ namespace opengl3
 
         public bool write_pos_registr_point_enable()
         {
-            if(tools[current_model_instrument].ps_for_registr.Count==0)  tools[current_model_instrument].init_points_for_registr(model.registr_ps.Length);
+            if (tools[current_model_instrument].ps_for_registr.Count == 0) tools[current_model_instrument].init_points_for_registr(model.registr_ps.Length);
             writing_registr_pos = !writing_registr_pos;
             return writing_registr_pos;
         }
@@ -2840,12 +2883,12 @@ namespace opengl3
                 {
                     number_registr_point_current = 0;
                 }
-            
+
             return number_registr_point_current;
         }
         public void registr_model()
         {
-            var check_inds = current_model_instrument < tools.Length && current_model_instrument >= 0 && current_registration_instrument <tools.Length && current_registration_instrument >= 0;
+            var check_inds = current_model_instrument < tools.Length && current_model_instrument >= 0 && current_registration_instrument < tools.Length && current_registration_instrument >= 0;
             if (!check_inds) { Console.WriteLine("navig_registr_model check failed"); return; }
             current_model_instrument = 1;
 
@@ -3593,7 +3636,7 @@ namespace opengl3
                         for (int j = 0; j < cornersArray.Length; j++)
                         {
                             points[id][j] = new System.Drawing.PointF(cornersArray[j].X, cornersArray[j].Y);
-                            var color = new MCvScalar(128,128,128);//bgr
+                            var color = new MCvScalar(128, 128, 128);//bgr
                             /*if(j == 0) color = new MCvScalar(0,255,0);
                             if (j == 1) color = new MCvScalar(0, 0, 0);
                             if (j == 2) color = new MCvScalar(0, 0, 255);
@@ -3616,7 +3659,7 @@ namespace opengl3
 
 
 
-       
+
 
         static public Matrix<double> set_prop_pos_robot(Matrix<double> start_M_marker_in_world, Matrix<double> start_M_flange_in_base, Matrix<double> prop_M_flange_in_marker)
         {
@@ -3627,7 +3670,7 @@ namespace opengl3
 
         }
 
-        public void handeye_calibr_navig_frames_old(Frame[] frames,int ind_tool)//, Matrix<double> prop_M_flange_in_marker)
+        public void handeye_calibr_navig_frames_old(Frame[] frames, int ind_tool)//, Matrix<double> prop_M_flange_in_marker)
         {
             Matrix<double>[] real_Ms_marker_in_world = new Matrix<double>[frames.Length];
             Matrix<double>[] prop_Ms_flange_in_base = new Matrix<double>[frames.Length];
@@ -3646,11 +3689,11 @@ namespace opengl3
                 CvInvoke.WaitKey();*/
 
                 var ps3d = navigation_processing_get_points3d_3cam(p2d_1, p2d_2, p2d_3, frames[i].im, frames[i].im_sec, frames[i].im_third);
-                navigation_processing_get_scene(ps3d,false);
+                navigation_processing_get_scene(ps3d, false);
                 //tools[ind_tool].get_frame(ps3d);
                 //ps_calib.Add(ps3d);
                 real_Ms_marker_in_world[i] = tools[ind_tool].matrix_frame.Clone();
-                prop_Ms_flange_in_base[i] = new RobotFrame(new Pose(frames[i].name,false,','),robot.robotType).getMatrix();
+                prop_Ms_flange_in_base[i] = new RobotFrame(new Pose(frames[i].name, false, ','), robot.robotType).getMatrix();
 
                 //prin.t("real_Ms_marker_in_world[i]");
                 //prin.t(real_Ms_marker_in_world[i]);
@@ -3658,7 +3701,7 @@ namespace opengl3
                 //prin.t(prop_Ms_flange_in_base[i]);
                 //Console.WriteLine("______________");
 
-                
+
 
                 var delt_cam_matr = UtilOpenCV.inv(prev_cam_matr) * real_Ms_marker_in_world[i];
                 var delt_robot_matr = UtilOpenCV.inv(prev_robot_matr) * prop_Ms_flange_in_base[i];
@@ -3707,10 +3750,10 @@ namespace opengl3
 
         static public double dist_matrixes(Matrix<double> m1, Matrix<double> m2)
         {
-            var p1 = new Point3d_GL(m1[0,3], m1[1, 3], m1[2, 3]);
+            var p1 = new Point3d_GL(m1[0, 3], m1[1, 3], m1[2, 3]);
             var p2 = new Point3d_GL(m2[0, 3], m2[1, 3], m2[2, 3]);
 
-            return Math.Round( (p2 - p1).magnitude(),3);
+            return Math.Round((p2 - p1).magnitude(), 3);
         }
         static public double dist_matrix(Matrix<double> m1)
         {
@@ -3718,7 +3761,7 @@ namespace opengl3
 
             return Math.Round((p1).magnitude(), 3);
         }
-        public  Matrix<double>[] handeye_calibr( Matrix<double>[] real_Ms_marker_in_world, Matrix<double>[] prop_Ms_flange_in_base)
+        public Matrix<double>[] handeye_calibr(Matrix<double>[] real_Ms_marker_in_world, Matrix<double>[] prop_Ms_flange_in_base)
         {
 
             var prop_Ms_base_in_flange = new Matrix<double>[real_Ms_marker_in_world.Length];
@@ -3730,10 +3773,10 @@ namespace opengl3
             var real_M_flange_in_marker = StereoCamera.calibrate_stereo_rob_handeye_navig(prop_Ms_base_in_flange, real_Ms_marker_in_world, null);
             prin.t("fr_marker_in_flange_inv");
 
-            return  real_M_flange_in_marker;
+            return real_M_flange_in_marker;
             // prin.t(new RobotFrame(real_M_flange_in_marker).ToString());
         }
-        static public Matrix<double>[] gen_frames(Matrix<double> start_frame, double xyz_delt, double abc_delt,int count_one_axis = 5)
+        static public Matrix<double>[] gen_frames(Matrix<double> start_frame, double xyz_delt, double abc_delt, int count_one_axis = 5)
         {
             var fr_p = new RobotFrame(start_frame);
 
@@ -3742,8 +3785,8 @@ namespace opengl3
             var xyz_incr = 2 * xyz_delt / count_one_axis;
 
             xyz_delt_cur = -xyz_delt;
-            xyz_incr = 2*xyz_delt/count_one_axis;
-            for (int i = 0; i<count_one_axis;i++)
+            xyz_incr = 2 * xyz_delt / count_one_axis;
+            for (int i = 0; i < count_one_axis; i++)
             {
                 var fp_gen = fr_p.Clone();
                 fp_gen.X += xyz_delt_cur;
@@ -3808,7 +3851,7 @@ namespace opengl3
         }
 
 
-        
+
 
         public void init_draw_navig_systems(GraphicGL graphic, SceneType cur_scene)
         {
@@ -3819,8 +3862,8 @@ namespace opengl3
 
             models_name.Add(cam1_model);
             //------------------------------------------------------------------------------------------------------------------------
-             for (int i = 0; i < tools.Length; i++)  tools[i].init_draw_model_3d(graphic, cur_scene);                       
-            for (int i = 0; i < targets.Count; i++)  targets[i].init_draw_model_3d(graphic, cur_scene);         
+            for (int i = 0; i < tools.Length; i++) tools[i].init_draw_model_3d(graphic, cur_scene);
+            for (int i = 0; i < targets.Count; i++) targets[i].init_draw_model_3d(graphic, cur_scene);
             robot.init_draw_model_3d(graphic, cur_scene);
             model.init_draw_model_3d(graphic, cur_scene);
 
@@ -3838,8 +3881,8 @@ namespace opengl3
 
         public void draw_navig_systems(GraphicGL graphic)
         {
-            for (int i = 0; i < tools.Length; i++) tools[i].draw_model_3d(graphic, sceneType, tools_vision);            
-            for (int i = 0; i < targets.Count; i++) targets[i].draw_model_3d(graphic, sceneType, targets_vision);           
+            for (int i = 0; i < tools.Length; i++) tools[i].draw_model_3d(graphic, sceneType, tools_vision);
+            for (int i = 0; i < targets.Count; i++) targets[i].draw_model_3d(graphic, sceneType, targets_vision);
             robot.draw_model_3d(graphic, sceneType, robot_vision);
             model.draw_model_3d(graphic, sceneType, model_vision);
             draw_model_3d(graphic, sceneType, camera_vision);
