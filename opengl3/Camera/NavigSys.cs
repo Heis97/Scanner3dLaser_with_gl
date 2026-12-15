@@ -2762,6 +2762,7 @@ namespace opengl3
                                                        tools[current_registration_instrument].ps[4]);
 
             update_matrix_model_to_camera1();
+            surf_process_frame();          // уточнение регистрации указателем: сбор точек, калибровка кончика, расстояние до КТ
             update_ms_targets();
             update_ms_model();
             update_ms_robot();
@@ -3202,6 +3203,251 @@ namespace opengl3
             var M = new Matrix<double>(4, 4);
             for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) M[i, j] = a[i, j];
             return M;
+        }
+
+        // ================= уточнение регистрации по поверхности (указатель) =================
+        /// <summary>индекс инструмента-указателя в tools (по умолчанию tool_marker)</summary>
+        public int surf_pointer_tool = 0;
+        /// <summary>облако поверхности КТ (система модели)</summary>
+        public SurfaceRegistration surf;
+        /// <summary>порог яркости поверхности на объёме КТ (0..255, как у воксельной модели)</summary>
+        public int surf_threshold = 128;
+        /// <summary>радиус шарика на конце указателя, мм (0 - острый кончик)</summary>
+        public double surf_tip_radius = 0;
+        /// <summary>новая точка пишется, если отошла от предыдущей больше чем на, мм</summary>
+        public double surf_min_step_mm = 1.0;
+        public bool surf_collecting = false;
+        /// <summary>собранные точки кончика в системе маркера КТ (не зависят от регистрации и движения пациента)</summary>
+        public List<double[]> surf_pts_marker = new List<double[]>();
+        public SurfaceRegistration.Result surf_last;
+        /// <summary>расстояние кончика до поверхности КТ в текущем кадре (с учётом радиуса), мм; NaN - нет</summary>
+        public double surf_live_dist = double.NaN;
+        public string surf_status = "";
+        readonly Stack<Matrix<double>> surf_undo = new Stack<Matrix<double>>();
+        long surf_last_frame = long.MinValue;
+
+        // калибровка кончика указателя вращением вокруг лунки
+        public bool surf_pivot_collecting = false;
+        public List<double[,]> surf_pivot_frames = new List<double[,]>();
+        public string surf_tip_file = "pointer_tip_navig.txt";
+
+        bool surf_tool_ok(int i) => tools != null && i >= 0 && i < tools.Length;
+
+        /// <summary>построить облако поверхности по всему объёму КТ (1-5 с)</summary>
+        public string surf_build()
+        {
+            if (model == null || model.ctSliceFull == null) return "нет КТ";
+            if (model.orig_model == null) model.generate_mesh(false);
+            if (model.orig_model == null) return "нет воксельной модели";
+            var t0 = DateTime.Now;
+            surf = SurfaceRegistration.Build(model.orig_model, model.ctSliceFull.pix_xy, to_arr4(model.M_self), surf_threshold, out var err);
+            if (surf == null) return "поверхность не построена: " + err;
+            return "поверхность: " + surf.Count + " точек, порог " + surf_threshold + ", " + (DateTime.Now - t0).TotalSeconds.ToString("0.0") + " с";
+        }
+
+        /// <summary>кончик указателя в системе маркера модели; null - оба не видны в одном кадре</summary>
+        double[] surf_tip_in_model_marker()
+        {
+            if (!surf_tool_ok(surf_pointer_tool) || !surf_tool_ok(current_model_instrument)) return null;
+            if (surf_pointer_tool == current_model_instrument) return null;
+            var pt = tools[surf_pointer_tool];
+            var mt = tools[current_model_instrument];
+            if (!pt.visible || !mt.visible || pt.ext_frame != mt.ext_frame || pt.ps == null) return null;
+            var tip = new[] { pt.ps[4].x, pt.ps[4].y, pt.ps[4].z };
+            return SurfaceRegistration.Apply(SurfaceRegistration.InvRigid(to_arr4(mt.matrix_frame)), tip);
+        }
+
+        /// <summary>каждый кадр (после update_matrix_model_to_camera1)</summary>
+        public void surf_process_frame()
+        {
+            if (!surf_tool_ok(surf_pointer_tool)) return;
+            var pt = tools[surf_pointer_tool];
+            if (pt.ext_frame == surf_last_frame) return;
+            surf_last_frame = pt.ext_frame;
+
+            if (surf_pivot_collecting && pt.visible)
+            {
+                var M = to_arr4(pt.matrix_frame);   // поза маркера указателя (без кончика)
+                if (surf_pivot_frames.Count < 3000) surf_pivot_frames.Add(M);
+            }
+
+            var pm = surf_tip_in_model_marker();
+            surf_live_dist = double.NaN;
+            if (pm == null) return;
+
+            if (surf_collecting)
+            {
+                bool add = surf_pts_marker.Count == 0;
+                if (!add)
+                {
+                    var l = surf_pts_marker[surf_pts_marker.Count - 1];
+                    double d = Math.Sqrt((pm[0] - l[0]) * (pm[0] - l[0]) + (pm[1] - l[1]) * (pm[1] - l[1]) + (pm[2] - l[2]) * (pm[2] - l[2]));
+                    add = d >= surf_min_step_mm;
+                }
+                if (add) surf_pts_marker.Add(pm);
+            }
+
+            if (surf != null && registration_done)
+            {
+                var p_model = SurfaceRegistration.Apply(SurfaceRegistration.InvRigid(to_arr4(tools[current_model_instrument].matrix_tcp)), pm);
+                var d = surf.SignedDistance(p_model, 15);
+                surf_live_dist = double.IsNaN(d) ? double.NaN : d - surf_tip_radius;
+            }
+        }
+
+        /// <summary>собранные точки в системе модели по текущей регистрации</summary>
+        public List<double[]> surf_points_model()
+        {
+            var r = new List<double[]>();
+            if (!surf_tool_ok(current_model_instrument)) return r;
+            var inv_tcp = SurfaceRegistration.InvRigid(to_arr4(tools[current_model_instrument].matrix_tcp));
+            foreach (var p in surf_pts_marker) r.Add(SurfaceRegistration.Apply(inv_tcp, p));
+            return r;
+        }
+
+        /// <summary>
+        /// посчитать поправку регистрации по собранным точкам (не применяет её - см. surf_apply).
+        /// Точки и результат пишутся в файл surf_points_*.txt для разбора.
+        /// </summary>
+        public SurfaceRegistration.Result surf_refine()
+        {
+            var res = new SurfaceRegistration.Result();
+            if (!registration_done) { res.error = "сначала зарегистрируйте модель (маркер на КТ)"; return res; }
+            if (surf == null)
+            {
+                var m = surf_build();
+                if (surf == null) { res.error = m; return res; }
+            }
+            var pts = surf_points_model();
+            res = surf.Refine(pts, surf_tip_radius);
+            surf_last = res;
+            try
+            {
+                var sb = new System.Text.StringBuilder();
+                var inv = System.Globalization.CultureInfo.InvariantCulture;
+                sb.AppendLine("# точки кончика в системе маркера КТ (x y z, мм); tip_radius " + surf_tip_radius.ToString(inv) + "; threshold " + surf_threshold);
+                sb.AppendLine("# matrix_tcp (модель -> маркер):");
+                var T = to_arr4(tools[current_model_instrument].matrix_tcp);
+                for (int i = 0; i < 4; i++) sb.AppendLine("# " + T[i, 0].ToString(inv) + " " + T[i, 1].ToString(inv) + " " + T[i, 2].ToString(inv) + " " + T[i, 3].ToString(inv));
+                sb.AppendLine("# " + res.ToString().Replace("\n", " | "));
+                foreach (var p in surf_pts_marker) sb.AppendLine(p[0].ToString(inv) + " " + p[1].ToString(inv) + " " + p[2].ToString(inv));
+                System.IO.File.WriteAllText("surf_points_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".txt", sb.ToString());
+            }
+            catch (Exception e) { Console.WriteLine("surf_refine: точки не сохранены: " + e.Message); }
+            return res;
+        }
+
+        /// <summary>применить поправку C к регистрации: matrix_tcp' = matrix_tcp * inv(C) (старая - в стек отмены)</summary>
+        public bool surf_apply(SurfaceRegistration.Result res)
+        {
+            if (res == null || res.error != null || res.C == null || !surf_tool_ok(current_model_instrument)) return false;
+            var mt = tools[current_model_instrument];
+            surf_undo.Push(mt.matrix_tcp.Clone());
+            mt.matrix_tcp = to_matr4(SurfaceRegistration.Mul(to_arr4(mt.matrix_tcp), SurfaceRegistration.InvRigid(res.C)));
+            update_matrix_model_to_camera1();
+            update_ms_targets();
+            update_ms_model();
+            surf_status = "поправка применена: сдвиг " + res.shift_mm.ToString("0.00") + " мм, поворот " + res.rot_deg.ToString("0.00") + " град";
+            Console.WriteLine("surf: " + surf_status);
+            return true;
+        }
+
+        public bool surf_undo_last()
+        {
+            if (surf_undo.Count == 0 || !surf_tool_ok(current_model_instrument)) return false;
+            tools[current_model_instrument].matrix_tcp = surf_undo.Pop();
+            update_matrix_model_to_camera1();
+            update_ms_targets();
+            update_ms_model();
+            surf_status = "поправка отменена";
+            return true;
+        }
+
+        public int surf_undo_count => surf_undo.Count;
+
+        /// <summary>СКО собранных точек до поверхности по текущей регистрации (для проверки после применения)</summary>
+        public string surf_check()
+        {
+            if (surf == null) return "нет поверхности";
+            if (surf_pts_marker.Count == 0) return "нет точек";
+            var r = surf.Residuals(surf_points_model(), SurfaceRegistration.Eye(), surf_tip_radius, 10);
+            double s = 0; int n = 0; double mx = 0;
+            foreach (var v in r) if (!double.IsNaN(v)) { s += v * v; n++; mx = Math.Max(mx, Math.Abs(v)); }
+            if (n == 0) return "точки дальше 10 мм от поверхности";
+            return "точек у поверхности " + n + " из " + r.Length + ", СКО " + Math.Sqrt(s / n).ToString("0.00") + " мм, макс " + mx.ToString("0.00") + " мм";
+        }
+
+        /// <summary>калибровка кончика по собранным позам: кончик пишется в matrix_tcp указателя (только сдвиг) и в файл</summary>
+        public string surf_pivot_finish()
+        {
+            surf_pivot_collecting = false;
+            if (!surf_tool_ok(surf_pointer_tool)) return "нет указателя";
+            if (surf_pivot_frames.Count < 50) return "мало поз: " + surf_pivot_frames.Count + " (нужно больше 50: наклоняйте указатель во все стороны)";
+            bool ok = SurfaceRegistration.Pivot(surf_pivot_frames, out var tip, out var piv, out var rms);
+            if (tip == null) return "калибровка не удалась";
+            // отбросить худшие 10% поз (смазанные кадры) и пересчитать
+            var errs = new List<KeyValuePair<double, double[,]>>();
+            foreach (var M in surf_pivot_frames)
+            {
+                var q = SurfaceRegistration.Apply(M, tip);
+                errs.Add(new KeyValuePair<double, double[,]>(Math.Sqrt((q[0] - piv[0]) * (q[0] - piv[0]) + (q[1] - piv[1]) * (q[1] - piv[1]) + (q[2] - piv[2]) * (q[2] - piv[2])), M));
+            }
+            errs.Sort((a, b) => a.Key.CompareTo(b.Key));
+            var good = new List<double[,]>();
+            for (int i = 0; i < errs.Count * 9 / 10; i++) good.Add(errs[i].Value);
+            ok = SurfaceRegistration.Pivot(good, out tip, out piv, out rms);
+            if (tip == null) return "калибровка не удалась";
+            set_pointer_tip(tip);
+            try
+            {
+                var inv = System.Globalization.CultureInfo.InvariantCulture;
+                System.IO.File.WriteAllText(surf_tip_file, tip[0].ToString(inv) + " " + tip[1].ToString(inv) + " " + tip[2].ToString(inv) + " " + rms.ToString(inv));
+            }
+            catch (Exception e) { Console.WriteLine("кончик не сохранён: " + e.Message); }
+            var msg = "кончик (система маркера): " + tip[0].ToString("0.00") + "; " + tip[1].ToString("0.00") + "; " + tip[2].ToString("0.00") +
+                      " мм, длина " + Math.Sqrt(tip[0] * tip[0] + tip[1] * tip[1] + tip[2] * tip[2]).ToString("0.0") +
+                      " мм; разброс " + rms.ToString("0.00") + " мм по " + good.Count + " позам";
+            if (!ok) msg += "\nВНИМАНИЕ: мало наклонов - наклоняйте указатель сильнее и в разные стороны";
+            if (rms > 0.5) msg += "\nВНИМАНИЕ: большой разброс - кончик выскальзывал из лунки или маркер виден плохо";
+            return msg;
+        }
+
+        public void set_pointer_tip(double[] tip)
+        {
+            if (!surf_tool_ok(surf_pointer_tool) || tip == null) return;
+            tools[surf_pointer_tool].matrix_tcp = new Matrix<double>(new double[,] {
+                { 1, 0, 0, tip[0] }, { 0, 1, 0, tip[1] }, { 0, 0, 1, tip[2] }, { 0, 0, 0, 1 } });
+        }
+
+        /// <summary>загрузить кончик указателя из surf_tip_file; false - файла нет</summary>
+        public bool load_pointer_tip()
+        {
+            try
+            {
+                if (!System.IO.File.Exists(surf_tip_file)) return false;
+                var w = System.IO.File.ReadAllText(surf_tip_file).Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                if (w.Length < 3) return false;
+                var inv = System.Globalization.CultureInfo.InvariantCulture;
+                set_pointer_tip(new[] { double.Parse(w[0], inv), double.Parse(w[1], inv), double.Parse(w[2], inv) });
+                Console.WriteLine("кончик указателя загружен из " + surf_tip_file);
+                return true;
+            }
+            catch (Exception e) { Console.WriteLine("кончик указателя не загружен: " + e.Message); return false; }
+        }
+
+        public string surf_status_text()
+        {
+            var sb = new System.Text.StringBuilder();
+            bool pv = surf_tool_ok(surf_pointer_tool) && tools[surf_pointer_tool].visible;
+            bool mv = surf_tool_ok(current_model_instrument) && tools[current_model_instrument].visible;
+            sb.Append("указатель: " + (pv ? "виден" : "НЕ виден") + ", маркер КТ: " + (mv ? "виден" : "НЕ виден"));
+            if (!registration_done) sb.Append(", регистрации нет");
+            sb.Append("\nточек: " + surf_pts_marker.Count + (surf_collecting ? " (идёт сбор)" : ""));
+            if (surf_pivot_collecting) sb.Append("\nкалибровка кончика: поз " + surf_pivot_frames.Count);
+            if (surf == null) sb.Append("\nповерхность КТ не построена");
+            else if (!double.IsNaN(surf_live_dist)) sb.Append("\nкончик до поверхности КТ: " + surf_live_dist.ToString("+0.0;-0.0") + " мм");
+            if (!string.IsNullOrEmpty(surf_status)) sb.Append("\n" + surf_status);
+            return sb.ToString();
         }
 
         /// <summary>

@@ -8821,6 +8821,7 @@ namespace opengl3
 
             load_navig_sys_3cam();
             navig_exec_build_ui();
+            navig_surf_build_ui();
             fast_load_ct();
 
         }
@@ -10963,6 +10964,8 @@ namespace opengl3
                 }
                 label_live_base.Text = st;
             }
+            if (label_surf_status != null && label_surf_status.Visible)
+                label_surf_status.Text = navig_system.surf_status_text();
         }
         #region navig_target_execute
         // ================= выполнение целевых позиций: предпросмотр на виртуальном роботе, подход и ввод по оси =================
@@ -11117,6 +11120,146 @@ namespace opengl3
             label_live_base = new System.Windows.Forms.Label { Location = new Point(x, y), Size = new Size(860, 110), Font = new System.Drawing.Font("Consolas", 9F), BorderStyle = System.Windows.Forms.BorderStyle.FixedSingle };
             tab.Controls.Add(label_live_base);
         }
+
+        #region navig_surface_registration
+        // ================= уточнение регистрации КТ ощупыванием поверхности навигационным указателем =================
+        System.Windows.Forms.Label label_surf_status;
+        System.Windows.Forms.CheckBox checkBox_surf_collect;
+        System.Windows.Forms.Button button_surf_pivot;
+
+        void navig_surf_build_ui()
+        {
+            var tc = tabPage_navig_target_execute?.Parent as System.Windows.Forms.TabControl;
+            if (tc == null || label_surf_status != null) return;
+            var tab = new System.Windows.Forms.TabPage("Уточнение регистрации") { AutoScroll = true };
+            tc.TabPages.Add(tab);
+            int x = 10, y = 10;
+            System.Windows.Forms.Label L(string text, int lx, int ly, int w = 300, int h = 20)
+            {
+                var l = new System.Windows.Forms.Label { Text = text, Location = new Point(lx, ly), Size = new Size(w, h) };
+                tab.Controls.Add(l); return l;
+            }
+            System.Windows.Forms.NumericUpDown N(int nx, int ny, decimal val, decimal min, decimal max, int dec = 0, decimal inc = 1)
+            {
+                var n = new System.Windows.Forms.NumericUpDown { Location = new Point(nx, ny), Size = new Size(90, 22), Minimum = min, Maximum = max, DecimalPlaces = dec, Increment = inc, Value = val };
+                tab.Controls.Add(n); return n;
+            }
+            System.Windows.Forms.Button B(string text, int bx, int by, int w, EventHandler h)
+            {
+                var b = new System.Windows.Forms.Button { Text = text, Location = new Point(bx, by), Size = new Size(w, 32) };
+                b.Click += h; tab.Controls.Add(b); return b;
+            }
+            var ns = navig_system;
+
+            L("Если маркер на КТ мог сдвинуться: после регистрации по маркеру ощупайте указателем кость/поверхность,\n" +
+              "точки совмещаются с поверхностью из КТ и регистрация поправляется. Маркер КТ должен оставаться на месте во время сбора.", x, y, 860, 36);
+            y += 44;
+
+            L("Указатель (номер в tools)", x, y + 3, 170);
+            var num_tool = N(x + 175, y, ns.surf_pointer_tool, 0, Math.Max(0, ns.tools.Length - 1));
+            num_tool.ValueChanged += (s, e) => ns.surf_pointer_tool = (int)num_tool.Value;
+            L("Радиус шарика кончика, мм", x + 290, y + 3, 180);
+            var num_r = N(x + 470, y, (decimal)ns.surf_tip_radius, 0, 5, 2, 0.1m);
+            num_r.ValueChanged += (s, e) => ns.surf_tip_radius = (double)num_r.Value;
+            L("Шаг точек, мм", x + 580, y + 3, 110);
+            var num_step = N(x + 690, y, (decimal)ns.surf_min_step_mm, 0.2m, 10, 1, 0.1m);
+            num_step.ValueChanged += (s, e) => ns.surf_min_step_mm = (double)num_step.Value;
+            y += 34;
+
+            // ---- 1. кончик указателя ----
+            L("1. Кончик указателя: поставьте кончик в лунку (неподвижную), нажмите, 10-20 с наклоняйте указатель во все стороны\n" +
+              "   на 20-40 град, не отрывая кончик, нажмите ещё раз. Камеры не двигать. Делается один раз, результат - в " + ns.surf_tip_file + ".", x, y, 860, 36);
+            y += 40;
+            button_surf_pivot = B("Начать калибровку кончика", x, y, 260, (s, e) =>
+            {
+                if (!ns.surf_pivot_collecting)
+                {
+                    ns.surf_pivot_frames.Clear();
+                    ns.surf_pivot_collecting = true;
+                    button_surf_pivot.Text = "Закончить калибровку кончика";
+                    ns.surf_status = "калибровка кончика: наклоняйте указатель, кончик в лунке";
+                }
+                else
+                {
+                    button_surf_pivot.Text = "Начать калибровку кончика";
+                    ns.surf_status = ns.surf_pivot_finish();
+                    Console.WriteLine(ns.surf_status);
+                }
+            });
+            y += 42;
+
+            // ---- 2. поверхность ----
+            L("2. Поверхность КТ: порог яркости как у воксельной модели (кость обычно выше мягких тканей)", x, y, 600);
+            L("Порог", x + 610, y, 50);
+            var num_thr = N(x + 660, y - 3, ns.surf_threshold, 1, 255);
+            num_thr.ValueChanged += (s, e) => { ns.surf_threshold = (int)num_thr.Value; ns.surf = null; };
+            y += 26;
+            B("Построить поверхность КТ", x, y, 260, (s, e) =>
+            {
+                Cursor = System.Windows.Forms.Cursors.WaitCursor;
+                try { ns.surf_status = ns.surf_build(); }
+                finally { Cursor = System.Windows.Forms.Cursors.Default; }
+                Console.WriteLine(ns.surf_status);
+            });
+            y += 42;
+
+            // ---- 3. сбор точек ----
+            L("3. Регистрация по маркеру (кнопка маркера на КТ), затем сбор: водите кончиком по поверхности, не отрывая,\n" +
+              "   по разным участкам с разной ориентацией (верх, боковые грани, выступы). 50-200 точек.", x, y, 860, 36);
+            y += 40;
+            checkBox_surf_collect = new System.Windows.Forms.CheckBox { Text = "Сбор точек", Location = new Point(x, y + 5), Size = new Size(120, 24) };
+            checkBox_surf_collect.CheckedChanged += (s, e) => ns.surf_collecting = checkBox_surf_collect.Checked;
+            tab.Controls.Add(checkBox_surf_collect);
+            B("Удалить последние 20", x + 130, y, 180, (s, e) =>
+            {
+                int n = Math.Min(20, ns.surf_pts_marker.Count);
+                ns.surf_pts_marker.RemoveRange(ns.surf_pts_marker.Count - n, n);
+            });
+            B("Очистить точки", x + 320, y, 150, (s, e) => ns.surf_pts_marker.Clear());
+            y += 42;
+
+            // ---- 4. уточнение ----
+            B("4. Уточнить регистрацию", x, y, 260, (s, e) =>
+            {
+                checkBox_surf_collect.Checked = false;
+                Cursor = System.Windows.Forms.Cursors.WaitCursor;
+                SurfaceRegistration.Result r;
+                try { r = ns.surf_refine(); }
+                finally { Cursor = System.Windows.Forms.Cursors.Default; }
+                Console.WriteLine("surf: " + r);
+                if (r.error != null) { ns.surf_status = r.ToString(); System.Windows.Forms.MessageBox.Show(r.ToString()); return; }
+                var msg = r.ToString();
+                if (r.shift_mm > 10 || r.rot_deg > 5) msg += "\n\nПоправка большая: проверьте, что указатель откалиброван и маркер КТ не сдвигался во время сбора.";
+                if (r.rms_after > 1.0) msg += "\n\nСКО после уточнения больше 1 мм: точки не совпадают с поверхностью (мягкие ткани, порог, кончик?).";
+                ns.surf_status = "последний расчёт: " + r.ToString();
+                if (System.Windows.Forms.MessageBox.Show(msg + "\n\nПрименить поправку к регистрации?", "Уточнение регистрации",
+                        System.Windows.Forms.MessageBoxButtons.YesNo) == System.Windows.Forms.DialogResult.Yes)
+                {
+                    ns.surf_apply(r);
+                    if (ns.targets != null) for (int i = 0; i < ns.targets.Count; i++) ns.targets[i].update_model = true;
+                    glControl1.Invalidate();
+                }
+            });
+            B("Отменить поправку", x + 270, y, 160, (s, e) =>
+            {
+                ns.surf_status = ns.surf_undo_last() ? "поправка отменена" : "нечего отменять";
+                if (ns.targets != null) for (int i = 0; i < ns.targets.Count; i++) ns.targets[i].update_model = true;
+                glControl1.Invalidate();
+            });
+            B("Проверить точки", x + 440, y, 150, (s, e) => ns.surf_status = "проверка: " + ns.surf_check());
+            B("Самопроверка алгоритма", x + 600, y, 200, (s, e) =>
+            {
+                var rep = SurfaceRegistration.SelfTest(out bool ok);
+                Console.WriteLine(rep);
+                ns.surf_status = rep;
+            });
+            y += 42;
+            L("Проверка: после применения поставьте кончик на заметную точку кости - расстояние до поверхности КТ должно быть около 0.", x, y, 860);
+            y += 24;
+            label_surf_status = new System.Windows.Forms.Label { Location = new Point(x, y), Size = new Size(860, 220), Font = new System.Drawing.Font("Consolas", 9F), BorderStyle = System.Windows.Forms.BorderStyle.FixedSingle };
+            tab.Controls.Add(label_surf_status);
+        }
+        #endregion
 
         System.Windows.Forms.CheckBox checkBox_live_base, checkBox_live_fake;
         System.Windows.Forms.NumericUpDown num_live_latency;
@@ -11487,6 +11630,8 @@ namespace opengl3
             navig_system.robot.robotType = RobotFrame.RobotType.RC5;
             navig_system.robot.live_base = navig_system.live_base;   // история поз робота пишется в живую базу
             load_handeye_navig();
+            navig_system.surf_pointer_tool = 0;            // указатель для уточнения регистрации - tool_marker
+            navig_system.load_pointer_tip();               // кончик указателя (калибровка вращением вокруг лунки)
 
             navig_system.robot.label_navig_robot_status_pose = label_navig_robot_status_pose;
         }

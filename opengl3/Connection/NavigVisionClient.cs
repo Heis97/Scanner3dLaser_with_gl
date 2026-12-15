@@ -10,6 +10,8 @@ namespace opengl3
     {
         public long Frame; public int Ind; public bool Visible; public double Rms;
         public Matrix<double> M; public DateTime Time;
+        /// <summary>момент приёма пакета, Stopwatch.GetTimestamp() - для синхронизации с позами робота (LiveRobotBase)</summary>
+        public long Ticks;
     }
 
     public class NavigVisionClient : TcpClientWrapper
@@ -38,7 +40,7 @@ namespace opengl3
             var ci = CultureInfo.InvariantCulture;
             if (!long.TryParse(p[1], out long frame) || !int.TryParse(p[2], out int ind)) return;
 
-            var pose = new ExtPose { Frame = frame, Ind = ind, Visible = p[3] == "1", Time = DateTime.UtcNow };
+            var pose = new ExtPose { Frame = frame, Ind = ind, Visible = p[3] == "1", Time = DateTime.UtcNow, Ticks = System.Diagnostics.Stopwatch.GetTimestamp() };
             if (pose.Visible)
             {
                 if (p.Length < 17) return;
