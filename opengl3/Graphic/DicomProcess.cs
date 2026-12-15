@@ -375,71 +375,68 @@ namespace opengl3
                // Console.WriteLine($"Ошибка при загрузке файла: {ex.Message}");
             }
         }
-        public static byte[,,] compVoxelModel(List<Mat> cts)
+        /// <summary>
+        /// воксельная модель byte[x, y, z] с одинаковым шагом по всем осям (шаг пикселя pix_xy).
+        /// z_koef = pix_z / pix_xy (CtSliceFull.axial_koef): срезы передискретизируются по z линейной интерполяцией,
+        /// иначе при шаге срезов, отличном от пикселя, модель сжата или растянута по z
+        /// (сетка, регистрация и поиск маркера считают координату как индекс * pix_xy по всем осям).
+        /// </summary>
+        public static byte[,,] compVoxelModel(List<Mat> cts, double z_koef = 1)
         {
-            var data_axial = new List<byte[,]>();
-            for (int i = 0; i < cts.Count; i++)
-            {
-                data_axial.Add((byte[,])cts[i].GetData());
-            }
-
-            var data_coronal = new List<Mat>();
-            var x_dim = data_axial[0].GetLength(1);
-            var y_dim = data_axial[0].GetLength(0);
-            var z_dim = data_axial.Count;
-
-            var voxel_model = new byte[x_dim, y_dim, z_dim];
-
-            for (int z = 0; z < z_dim; z++)
-            {
-                for (int y = 0; y < y_dim; y++)
-                {
-                    for (int x = 0; x < x_dim; x++)
-                    {
-                        voxel_model[x, y, z] = data_axial[z][y, x];
-                    }
-                }
-            }
-
-            return voxel_model;
+            return compVoxelModel(cts, null, z_koef);
         }
 
-        public static byte[,,] compVoxelModel(List<Mat> cts, Point[] ps)
+        /// <summary>
+        /// то же с обрезкой: ps[0], ps[1] - диапазоны x, y в пикселях, ps[2] - диапазон z в вокселях после передискретизации
+        /// (как у слайдера rangeSliderH2_limits_model_d: от 0 до число срезов * axial_koef). Верхняя граница не включается.
+        /// </summary>
+        public static byte[,,] compVoxelModel(List<Mat> cts, Point[] ps, double z_koef = 1)
         {
+            if (cts == null || cts.Count == 0) return null;
+            if (z_koef <= 0 || double.IsNaN(z_koef) || double.IsInfinity(z_koef)) z_koef = 1;
+            bool resample = Math.Abs(z_koef - 1) > 1e-3;
+
             var data_axial = new List<byte[,]>();
             for (int i = 0; i < cts.Count; i++)
             {
                 data_axial.Add((byte[,])cts[i].GetData());
             }
+            int nSl = data_axial.Count;
+            int W = data_axial[0].GetLength(1);
+            int H = data_axial[0].GetLength(0);
+            int nzIso = resample ? Math.Max(1, (int)Math.Round(nSl * z_koef)) : nSl;
 
-            var data_coronal = new List<Mat>();
-
-            var x_min = ps[0].X;//data_axial[0].GetLength(0)- 
-            var x_max = ps[0].Y;
-            var x_dim = x_max - x_min;
-            if (x_min < 0 || x_max >= data_axial[0].GetLength(1) || x_dim < 1) { Console.WriteLine("x_min, x_max, x_dim ,data_axial[0].GetLength(1)" + x_min + " " + x_max + " " + x_dim + " " + data_axial[0].GetLength(1)); return null; }
-
-            var y_min = ps[1].X;//data_axial[0].GetLength(1) - 
-            var y_max = ps[1].Y;
-            var y_dim = y_max - y_min;
-            if (y_min < 0 || y_max >= data_axial[0].GetLength(0) || y_dim < 1) { Console.WriteLine("y_min, y_max, y_dim ,data_axial[0].GetLength(0)" + y_min + " " + y_max + " " + y_dim + " " + data_axial[0].GetLength(0)); return null; }
-
-            var z_min = ps[2].X;
-            var z_max = ps[2].Y;
-            var z_dim = z_max - z_min;
-            if (z_min < 0 || z_max >= cts.Count || z_dim < 1){ Console.WriteLine("z_min, z_max, z_dim ,cts.Count" + z_min + " " + z_max + " " + z_dim + " "+ cts.Count); return null; }
+            int x_min = 0, x_max = W, y_min = 0, y_max = H, z_min = 0, z_max = nzIso;
+            if (ps != null)
+            {
+                x_min = ps[0].X; x_max = ps[0].Y;
+                y_min = ps[1].X; y_max = ps[1].Y;
+                z_min = ps[2].X; z_max = ps[2].Y;
+                if (x_min < 0 || x_max > W || x_max - x_min < 1) { Console.WriteLine("x_min, x_max, W: " + x_min + " " + x_max + " " + W); return null; }
+                if (y_min < 0 || y_max > H || y_max - y_min < 1) { Console.WriteLine("y_min, y_max, H: " + y_min + " " + y_max + " " + H); return null; }
+                if (z_min < 0 || z_max > nzIso || z_max - z_min < 1) { Console.WriteLine("z_min, z_max, nz: " + z_min + " " + z_max + " " + nzIso); return null; }
+            }
+            int x_dim = x_max - x_min, y_dim = y_max - y_min, z_dim = z_max - z_min;
 
             var voxel_model = new byte[x_dim, y_dim, z_dim];
-            for (int z = 0; z < z_dim; z++)                
+            Parallel.For(0, z_dim, zi =>
             {
+                double zs = resample ? (zi + z_min) / z_koef : zi + z_min;
+                int z0 = Math.Min((int)Math.Floor(zs), nSl - 1);
+                int z1 = Math.Min(z0 + 1, nSl - 1);
+                double w = Math.Max(0, Math.Min(1, zs - z0));
+                var a = data_axial[z0];
+                var b = data_axial[z1];
                 for (int y = 0; y < y_dim; y++)
                 {
                     for (int x = 0; x < x_dim; x++)
                     {
-                        voxel_model[x, y,z] = data_axial[z + z_min][ y + y_min, x + x_min];
+                        if (w < 1e-6) voxel_model[x, y, zi] = a[y + y_min, x + x_min];
+                        else voxel_model[x, y, zi] = (byte)((1 - w) * a[y + y_min, x + x_min] + w * b[y + y_min, x + x_min] + 0.5);
                     }
                 }
-            }
+            });
+            data_axial = null;
             GC.Collect();
             return voxel_model;
         }

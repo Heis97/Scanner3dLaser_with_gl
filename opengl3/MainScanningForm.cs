@@ -11927,6 +11927,7 @@ namespace opengl3
             navig_system.targets.Clear();
             navig_system.add_marker_axes_targets(40);              // оси маркера: X красная, Y зелёная, Z синяя
             var msg = "Маркер найден: сфер " + res.spheres.Count + ", СКО совмещения " + Math.Round(res.rms_mm, 3) + " мм";
+            if (res.warning != null) msg += "\nВнимание: " + res.warning;
             if (add_test_targets)
             {
                 // цели по отверстиям тестовой модели (STL совмещается с КТ по центрам сфер)

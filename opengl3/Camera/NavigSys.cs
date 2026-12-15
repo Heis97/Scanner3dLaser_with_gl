@@ -53,8 +53,9 @@ namespace opengl3
         public void generate_mesh(bool limits)
         {
             //gen_voxel_model=============================================================
-            if (limits) orig_model = DicomProcess.compVoxelModel(ctSliceFull.SlicesAxial_mat, limits_ps);
-            else orig_model = DicomProcess.compVoxelModel(ctSliceFull.SlicesAxial_mat);
+            // срезы передискретизируются по z до шага пикселя: дальше все расчёты считают воксель кубическим (pix_xy)
+            if (limits) orig_model = DicomProcess.compVoxelModel(ctSliceFull.SlicesAxial_mat, limits_ps, ctSliceFull.axial_koef);
+            else orig_model = DicomProcess.compVoxelModel(ctSliceFull.SlicesAxial_mat, ctSliceFull.axial_koef);
             if (orig_model == null) return;
 
 
