@@ -72,6 +72,10 @@ namespace opengl3
         public double theta_deg;
         public int turn = -1;
         public double[] q_approach_rad, q_target_rad;
+        /// <summary>цель не прошла: поза робота, на которой проверка дошла дальше всего (для показа призраком)</summary>
+        public double[] q_fail_rad;
+        /// <summary>точка касания тела/стола в системе модели (КТ), мм; null - причина не в теле</summary>
+        public double[] hit_model;
         /// <summary>наименьший зазор луча от камеры до сфер маркеров до звеньев робота, мм</summary>
         public double clearance_mm = double.NaN;
     }
@@ -351,9 +355,15 @@ namespace opengl3
         /// <summary>проверка позы робота q (рад) при базе base. 0 - всё в порядке, иначе номер этапа (2..5) и причина</summary>
         static int CheckPose(Ctx c, double[] base_w, double[] q, out double clear, out string why)
         {
+            return CheckPose(c, base_w, q, out clear, out why, out double[] hit);
+        }
+
+        static int CheckPose(Ctx c, double[] base_w, double[] q, out double clear, out string why, out double[] hit)
+        {
             var inp = c.inp;
             clear = double.MaxValue;
             why = null;
+            hit = null;
             var F = FkAll(q);
             var J = new double[7][];
             for (int k = 0; k < 7; k++) J[k] = Org(Mul(base_w, F[k]));
@@ -394,7 +404,7 @@ namespace opengl3
                             double ang = a * Math.PI / 4, ca = Math.Cos(ang) * rb, sa = Math.Sin(ang) * rb;
                             var w = new[] { p[0] + e1[0] * ca + e2[0] * sa, p[1] + e1[1] * ca + e2[1] * sa, p[2] + e1[2] * ca + e2[2] * sa };
                             var m = P(c.world_in_model, w[0], w[1], w[2]);
-                            if (inp.body_at_model(new Point3d_GL(m[0], m[1], m[2]))) { why = "звено " + (k + 1) + " входит в тело/стол (КТ)"; return 3; }
+                            if (inp.body_at_model(new Point3d_GL(m[0], m[1], m[2]))) { hit = m; why = "звено " + (k + 1) + " входит в тело/стол (КТ)"; return 3; }
                         }
                     }
                 }
@@ -409,7 +419,7 @@ namespace opengl3
                                 l[f] = sg * h[f]; l[f1] = -h[f1] + 2 * h[f1] * i / 4; l[f2] = -h[f2] + 2 * h[f2] * j / 4;
                                 var w = P(box, l[0], l[1], l[2]);
                                 var m = P(c.world_in_model, w[0], w[1], w[2]);
-                                if (inp.body_at_model(new Point3d_GL(m[0], m[1], m[2]))) { why = "инструмент (блок) входит в тело/стол (КТ)"; return 3; }
+                                if (inp.body_at_model(new Point3d_GL(m[0], m[1], m[2]))) { hit = m; why = "инструмент (блок) входит в тело/стол (КТ)"; return 3; }
                             }
             }
 
@@ -496,6 +506,7 @@ namespace opengl3
             }
             int best_stage = -1;
             string best_reason = "цель недостижима ни при каком повороте инструмента";
+            double[] best_q = null, best_hit = null;
             double best_score = double.MinValue;
             foreach (var turn in inp.turns)
                 for (double th = 0; th < 360 - 1e-9; th += inp.theta_step_deg)
@@ -505,14 +516,21 @@ namespace opengl3
                     double clear = double.MaxValue;
                     int stage = 0;
                     string why = null;
+                    double[] q_bad = null, hit_bad = null;
                     foreach (var off in offs)
                     {
                         var M = NavigTargetPlanner.FlangeFor(Mt, c.inv_tool, th, off);
                         var q = NavigTargetPlanner.Ik(M, turn, q_prev, out string err);
                         if (q == null) { stage = 1; why = "недостижима (" + Math.Round(off) + " мм от входа): " + err; break; }
                         if (q_last != null && JointJump(q, q_last) > inp.max_joint_step_deg) { stage = 1; why = "на оси резкий поворот суставов (особое положение)"; break; }
-                        int st = CheckPose(c, base_w, q, out double cl, out string w);
-                        if (st != 0) { stage = st; why = w + " (" + Math.Round(off) + " мм от входа)"; break; }
+                        int st = CheckPose(c, base_w, q, out double cl, out string w, out double[] hit);
+                        if (st != 0)
+                        {
+                            stage = st; q_bad = q; hit_bad = hit;
+                            why = w + " (" + Math.Round(off) + " мм от входа)";
+                            if (hit != null) why += string.Format(CultureInfo.InvariantCulture, ", точка КТ {0:0}; {1:0}; {2:0}", hit[0], hit[1], hit[2]);
+                            break;
+                        }
                         clear = Math.Min(clear, cl);
                         if (q_first == null) q_first = q;
                         q_last = q;
@@ -533,9 +551,9 @@ namespace opengl3
                         }
                         if (!best) return res;
                     }
-                    else if (!res.ok && stage > best_stage) { best_stage = stage; best_reason = why; }
+                    else if (!res.ok && stage > best_stage) { best_stage = stage; best_reason = why; best_q = q_bad ?? q_last; best_hit = hit_bad; }
                 }
-            if (!res.ok) res.reason = best_reason;
+            if (!res.ok) { res.reason = best_reason; res.q_fail_rad = best_q; res.hit_model = best_hit; }
             return res;
         }
 

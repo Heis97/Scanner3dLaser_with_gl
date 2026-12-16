@@ -11932,11 +11932,25 @@ namespace opengl3
             int i = listBox_place_targets?.SelectedIndex ?? -1;
             if (r == null || i < 0 || i >= r.targets.Count) return;
             var t = r.targets[i];
-            if (!t.ok) return;
-            var q = radio_place_tgt.Checked ? t.q_target_rad : t.q_approach_rad;
-            if (q == null) return;
-            navig_system.robot.M_base_in_world_virt = r.M_base_in_world?.Clone();
-            navig_system.robot.set_conf_robot_pulse(q, true, true);
+            var rb = navig_system.robot;
+            double[] hit_w = null;
+            if (!t.ok && t.hit_model != null)
+            {
+                // точка касания: крест в 3d и срезы КТ через неё - видно, что там (стол, тело, шум)
+                var pm = new Point3d_GL(t.hit_model[0], t.hit_model[1], t.hit_model[2]);
+                var Mmw = navig_system.matrix_model_to_camera1 ?? UtilMatr.eye_matr(4);
+                var pw = navig_place_apply(Mmw, pm);
+                hit_w = new[] { pw.x, pw.y, pw.z };
+                navig_goto_point(pm);
+            }
+            rb.set_hit_mark(GL1, hit_w);
+            var q = t.ok ? (radio_place_tgt.Checked ? t.q_target_rad : t.q_approach_rad) : t.q_fail_rad;
+            if (q != null)
+            {
+                rb.M_base_in_world_virt = r.M_base_in_world?.Clone();
+                rb.set_conf_robot_pulse(q, true, true);
+            }
+            if (!t.ok) navig_place_report(t.name + ": " + t.reason + (q != null ? "\nПризрак показывает позу, на которой проверка не прошла" + (hit_w != null ? "; красный крест и срезы КТ - точка касания." : ".") : ""));
             glControl1.Invalidate();
         }
 
@@ -11962,6 +11976,7 @@ namespace opengl3
 
         void navig_place_clear_ghost()
         {
+            navig_system.robot.set_hit_mark(GL1, null);
             navig_system.robot.M_base_in_world_virt = null;
             navig_system.robot.M_box_in_flange = null;
             navig_system.robot.set_tool_box(GL1, null);

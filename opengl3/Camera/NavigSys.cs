@@ -1081,6 +1081,23 @@ namespace opengl3
         string tool_box_name;
 
         /// <summary>каркас блока инструмента: size - размеры, центр задаётся M_box_in_flange; size = null - убрать</summary>
+        string hit_mark_name;
+        /// <summary>точка касания тела/стола (оценка расстановки) в системе камер; null - не показывать</summary>
+        public double[] hit_mark_world;
+
+        /// <summary>красный крест 3d в точке касания (точка в системе камер, мм)</summary>
+        public void set_hit_mark(GraphicGL graphic, double[] p_world)
+        {
+            hit_mark_world = p_world;
+            if (graphic == null || hit_mark_name != null || p_world == null) return;
+            const float h = 40;
+            var v = new float[] { -h, 0, 0, h, 0, 0, 0, -h, 0, 0, h, 0, 0, 0, -h, 0, 0, h };
+            var c = new float[18];
+            for (int i = 0; i < 6; i++) { c[i * 3] = 1f; c[i * 3 + 1] = 0f; c[i * 3 + 2] = 0f; }
+            hit_mark_name = graphic.addMeshColor(v, c, PrimitiveType.Lines, "navig_place_hit");
+            models_name.Add(hit_mark_name);
+        }
+
         public void set_tool_box(GraphicGL graphic, Point3d_GL? size)
         {
             if (graphic == null) return;
@@ -1251,8 +1268,9 @@ namespace opengl3
             // база виртуального робота: своя (оценка расстановки) или как у реального
             var base_m = cur_scene == NavigSys.SceneType.camera1 && M_base_in_world != null ? M_base_in_world : UtilMatr.eye_matr(4);
             var base_v = base_m;
-            if (M_base_in_world_virt != null && M_base_in_world != null)
-                base_v = cur_scene == NavigSys.SceneType.camera1 ? M_base_in_world_virt : UtilOpenCV.inv(M_base_in_world) * M_base_in_world_virt;
+            // без навигации (моделирование) базы реального робота может не быть - призрак всё равно ставится на свою базу
+            if (M_base_in_world_virt != null)
+                base_v = cur_scene == NavigSys.SceneType.camera1 || M_base_in_world == null ? M_base_in_world_virt : UtilOpenCV.inv(M_base_in_world) * M_base_in_world_virt;
             var base_m_f = UtilMatr.to_matrix(base_m);
             var base_v_f = UtilMatr.to_matrix(base_v);
             for (int i = 0; i <= 7; i++)
@@ -1270,6 +1288,18 @@ namespace opengl3
                 if (Mf != null) graphic.buffersGl.setMatrobj(tool_box_name, 0, UtilMatr.to_matrix(base_v * Mf * M_box_in_flange));
             }
             set_force_arrow(graphic, base_m, visible);
+            if (hit_mark_name != null)
+            {
+                bool show_hit = visible && hit_mark_world != null;
+                graphic.buffersGl.setVisibleobj(hit_mark_name, show_hit);
+                if (show_hit)
+                {
+                    var Ms = UtilMatr.eye_matr(4);
+                    Ms[0, 3] = hit_mark_world[0]; Ms[1, 3] = hit_mark_world[1]; Ms[2, 3] = hit_mark_world[2];
+                    if (cur_scene != NavigSys.SceneType.camera1 && M_base_in_world != null) Ms = UtilOpenCV.inv(M_base_in_world) * Ms;
+                    graphic.buffersGl.setMatrobj(hit_mark_name, 0, UtilMatr.to_matrix(Ms));
+                }
+            }
             if (drill_tool != null)
             {
                 var Mf = q_real != null && q_real.Length >= 6 ? flange_in_base(q_real, q_real_rad) : null;
