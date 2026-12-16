@@ -128,7 +128,8 @@ namespace opengl3
             StartPosition = FormStartPosition.Manual;
             KeyPreview = true;
 
-            var top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 64, WrapContents = true, Padding = new Padding(4) };
+            // высота панели - по содержимому (при крупном масштабе экрана строки переносятся)
+            var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Padding = new Padding(4) };
             lbl_title = new Label { AutoSize = false, Width = 260, Height = 24, Font = new Font(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft };
             top.Controls.Add(lbl_title);
             top.Controls.Add(new Label { Text = "Поворот A/B вокруг оси", AutoSize = false, Width = 150, Height = 24, TextAlign = ContentAlignment.MiddleRight });
@@ -160,14 +161,15 @@ namespace opengl3
             lbl_status = new Label { AutoSize = false, Width = 700, Height = 22, ForeColor = Color.DimGray, TextAlign = ContentAlignment.MiddleLeft };
             top.Controls.Add(lbl_status);
 
-            var table = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, BackColor = Color.Black };
+            table = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, BackColor = Color.Black };
             for (int i = 0; i < 3; i++) table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
             table.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             for (int k = 0; k < 3; k++)
             {
                 int kk = k;
-                var pb = new FocusPictureBox { Dock = DockStyle.Fill, BackColor = Color.Black, Margin = new Padding(1), SizeMode = PictureBoxSizeMode.Normal };
-                pb.Resize += (s, e) => UpdateAll();
+                // картинка рисуется под размер окна; StretchImage - на случай, если размер успел смениться
+                var pb = new FocusPictureBox { Dock = DockStyle.Fill, BackColor = Color.Black, Margin = new Padding(1), SizeMode = PictureBoxSizeMode.StretchImage };
+                pb.Resize += (s, e) => { resize_timer.Stop(); resize_timer.Start(); };
                 pb.MouseEnter += (s, e) => pb.Focus();
                 pb.MouseWheel += (s, e) => OnWheel(kk, e.Delta);
                 pb.MouseDown += (s, e) => OnMouseDown(kk, e);
@@ -178,7 +180,28 @@ namespace opengl3
             }
             Controls.Add(table);
             Controls.Add(top);
+            Shown += (s, e) => UpdateAll();
+            ResizeEnd += (s, e) => UpdateAll();
             UpdateRanges();
+        }
+
+        TableLayoutPanel table;
+        /// <summary>перерисовка после изменения размеров - когда раскладка окна устоялась</summary>
+        readonly Timer resize_timer = CreateResizeTimer();
+        static Timer CreateResizeTimer() { return new Timer { Interval = 150 }; }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            resize_timer.Tick += (s, ev) => { resize_timer.Stop(); UpdateAll(); };
+        }
+
+        /// <summary>точка курсора в пикселях картинки вида k (картинка растянута на окно)</summary>
+        DPointF ToBmp(int k, MouseEventArgs e)
+        {
+            var cs = boxes[k].ClientSize;
+            float sx = cs.Width > 0 ? geom[k].W / (float)cs.Width : 1, sy = cs.Height > 0 ? geom[k].H / (float)cs.Height : 1;
+            return new DPointF(e.X * sx, e.Y * sy);
         }
 
         /// <summary>показать другую цель (null - пусто)</summary>
@@ -244,7 +267,9 @@ namespace opengl3
             var mid = target.p1 + w * (target.l / 2);
             for (int k = 0; k < 3; k++)
             {
-                int W = Math.Max(16, boxes[k].ClientSize.Width), H = Math.Max(16, boxes[k].ClientSize.Height);
+                int W = boxes[k].ClientSize.Width, H = boxes[k].ClientSize.Height;
+                // окно ещё не разложено - размер по таблице
+                if (W < 64 || H < 64) { W = Math.Max(64, table.ClientSize.Width / 3 - 2); H = Math.Max(64, table.ClientSize.Height - 2); }
                 g[k].W = W; g[k].H = H;
                 g[k].mpp = fov / Math.Min(W, H);
             }
@@ -573,14 +598,15 @@ namespace opengl3
         void OnMouseDown(int k, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
-            int h = Hit(k, new DPointF(e.X, e.Y));
+            var p = ToBmp(k, e);
+            int h = Hit(k, p);
             if (h == 0) return;
-            drag_view = k; drag_handle = h; drag_prev = new DPointF(e.X, e.Y);
+            drag_view = k; drag_handle = h; drag_prev = p;
         }
 
         void OnMouseMove(int k, MouseEventArgs e)
         {
-            var p = new DPointF(e.X, e.Y);
+            var p = ToBmp(k, e);
             if (drag_view < 0)
             {
                 boxes[k].Cursor = Hit(k, p) != 0 ? Cursors.Hand : Cursors.Default;
@@ -616,6 +642,7 @@ namespace opengl3
             base.OnFormClosed(e);
             for (int k = 0; k < 3; k++) { ct_bmp[k]?.Dispose(); boxes[k].Image?.Dispose(); }
             hu = null;
+            resize_timer.Dispose();
         }
     }
 }
