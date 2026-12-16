@@ -11408,6 +11408,7 @@ namespace opengl3
             textBox_place_report = new System.Windows.Forms.TextBox { Location = new Point(x, y), Size = new System.Drawing.Size(920, 230), Multiline = true, ReadOnly = true, ScrollBars = System.Windows.Forms.ScrollBars.Both, WordWrap = false, Font = new System.Drawing.Font("Consolas", 9F) };
             tab.Controls.Add(textBox_place_report);
             navig_drill_tool_build_ui(tab, x, y + 240);
+            navig_place_sim_build_ui(tab, x, y + 400);
             navig_place_report(
                 "Оценка: для каждой цели перебираются поворот инструмента вокруг оси и конфигурация; на точке подхода, посередине и на цели проверяются\n" +
                 "досягаемость (без резких поворотов суставов), касание сфер маркера модели звеньями и блоком инструмента, вход звеньев и блока в тело/стол по КТ,\n" +
@@ -11521,6 +11522,196 @@ namespace opengl3
             textBox_place_report.Text = text.Replace("\r", "").Replace("\n", "\r\n");
         }
 
+        static Point3d_GL navig_place_apply(Matrix<double> M, Point3d_GL p)
+        {
+            return new Point3d_GL(M[0, 0] * p.x + M[0, 1] * p.y + M[0, 2] * p.z + M[0, 3],
+                                  M[1, 0] * p.x + M[1, 1] * p.y + M[1, 2] * p.z + M[1, 3],
+                                  M[2, 0] * p.x + M[2, 1] * p.y + M[2, 2] * p.z + M[2, 3]);
+        }
+
+        // ================= моделирование расстановки без навигации =================
+        System.Windows.Forms.CheckBox checkBox_place_sim;
+        System.Windows.Forms.TextBox textBox_sim_cams, textBox_sim_base;
+        System.Windows.Forms.NumericUpDown num_sim_cam_dist, num_sim_side, num_sim_below;
+        System.Windows.Forms.ComboBox combo_sim_side;
+        const string navig_place_sim_file = "navig_place_sim.txt";
+
+        void navig_place_sim_build_ui(System.Windows.Forms.Control tab, int x, int y)
+        {
+            var g = new System.Windows.Forms.GroupBox { Text = "Моделирование без навигации: камеры и база робота задаются в системе модели (КТ, мм)", Location = new Point(x, y), Size = new System.Drawing.Size(920, 132) };
+            tab.Controls.Add(g);
+            System.Windows.Forms.Label GL_(string text, int lx, int ly, int w)
+            {
+                var l = new System.Windows.Forms.Label { Text = text, Location = new Point(lx, ly), Size = new System.Drawing.Size(w, 20) };
+                g.Controls.Add(l); return l;
+            }
+            System.Windows.Forms.NumericUpDown GN(int nx, int ny, decimal val, decimal min, decimal max)
+            {
+                var n = new System.Windows.Forms.NumericUpDown { Location = new Point(nx, ny), Size = new System.Drawing.Size(70, 22), Minimum = min, Maximum = max, Increment = 50, Value = val };
+                g.Controls.Add(n); return n;
+            }
+            System.Windows.Forms.Button GB(string text, int bx, int by, int w, Action a)
+            {
+                var bt = new System.Windows.Forms.Button { Text = text, Location = new Point(bx, by), Size = new System.Drawing.Size(w, 26) };
+                bt.Click += (s, e) => a();
+                g.Controls.Add(bt); return bt;
+            }
+            checkBox_place_sim = new System.Windows.Forms.CheckBox { Text = "Моделировать (оценка и подбор берут камеры и базу отсюда, навигация не нужна)", Location = new Point(10, 20), Size = new System.Drawing.Size(600, 22) };
+            g.Controls.Add(checkBox_place_sim);
+            GL_("Камеры (x y z; ...)", 10, 50, 130);
+            textBox_sim_cams = new System.Windows.Forms.TextBox { Location = new Point(140, 47), Size = new System.Drawing.Size(330, 22) };
+            g.Controls.Add(textBox_sim_cams);
+            GB("по маркеру модели", 480, 45, 150, () => navig_place_sim_auto_cam());
+            GL_("расстояние", 640, 50, 75);
+            num_sim_cam_dist = GN(715, 47, 1500, 300, 5000);
+            GL_("База робота (x;y;z;rx;ry;rz)", 10, 82, 180);
+            textBox_sim_base = new System.Windows.Forms.TextBox { Location = new Point(190, 79), Size = new System.Drawing.Size(280, 22) };
+            g.Controls.Add(textBox_sim_base);
+            GB("рядом с целями", 480, 77, 150, () => navig_place_sim_auto_base());
+            combo_sim_side = new System.Windows.Forms.ComboBox { Location = new Point(640, 79), Size = new System.Drawing.Size(75, 22), DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList };
+            combo_sim_side.Items.AddRange(new object[] { "сбоку +", "сбоку -" });
+            combo_sim_side.SelectedIndex = 0;
+            g.Controls.Add(combo_sim_side);
+            num_sim_side = GN(720, 79, 500, 0, 2000);
+            GL_("ниже", 795, 82, 40);
+            num_sim_below = GN(835, 79, 300, -1000, 2000);
+            GB("Показать робота на базе", 10, 104, 190, () => navig_place_sim_show());
+            GL_("«рядом с целями»: ось Z базы - против оси сверления, база сбоку от линии целей на заданном расстоянии и ниже точек входа", 210, 108, 700);
+            navig_place_sim_load();
+        }
+
+        /// <summary>цели в системе модели (без меток осей)</summary>
+        List<Matrix<double>> navig_place_sim_targets()
+        {
+            var list = new List<Matrix<double>>();
+            if (navig_system?.targets == null) return list;
+            foreach (var t in navig_system.targets)
+            {
+                if (t.name != null && t.name.StartsWith(NavigSys.axis_marker_prefix)) continue;
+                if (t.M_self != null) list.Add(t.M_self);
+            }
+            return list;
+        }
+
+        static double[] v_unit(double[] a)
+        {
+            double n = Math.Sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+            return n < 1e-9 ? null : new[] { a[0] / n, a[1] / n, a[2] / n };
+        }
+        static double[] v_cross(double[] a, double[] b) => new[] { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
+        static double v_dot(double[] a, double[] b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+        /// <summary>"вверх" = против средней оси сверления целей; null - целей нет</summary>
+        double[] navig_place_sim_up(List<Matrix<double>> tg)
+        {
+            if (tg.Count == 0) return null;
+            var w = new double[3];
+            foreach (var M in tg) for (int r = 0; r < 3; r++) w[r] -= M[r, 2];
+            return v_unit(w);
+        }
+
+        void navig_place_sim_auto_cam()
+        {
+            var Mm = RobotPlacementPlanner.ParseMatrix(textBox_place_mm.Text) ?? navig_system?.ct_marker_result?.marker_in_model;
+            if (Mm == null) { navig_place_report("Камера по маркеру модели: нет матрицы маркера модели (найдите маркер на КТ или заполните поле «Маркер модели»)"); return; }
+            var n = new[] { Mm[0, 2], Mm[1, 2], Mm[2, 2] };
+            var up = navig_place_sim_up(navig_place_sim_targets());
+            if (up != null && v_dot(n, up) < 0) n = new[] { -n[0], -n[1], -n[2] };   // сторона маркера, обращённая вверх (к операционному полю)
+            double d = (double)num_sim_cam_dist.Value;
+            var ci = System.Globalization.CultureInfo.InvariantCulture;
+            textBox_sim_cams.Text = string.Format(ci, "{0:0} {1:0} {2:0}", Mm[0, 3] + n[0] * d, Mm[1, 3] + n[1] * d, Mm[2, 3] + n[2] * d);
+            checkBox_place_sim.Checked = true;
+            navig_place_report("Камера поставлена на нормаль маркера модели в " + d + " мм от него (маркер смотрит прямо в камеру). Можно поправить координаты вручную.");
+        }
+
+        void navig_place_sim_auto_base()
+        {
+            var tg = navig_place_sim_targets();
+            if (tg.Count == 0) { navig_place_report("База рядом с целями: нет целей"); return; }
+            var up = navig_place_sim_up(tg);
+            var c = new double[3];
+            foreach (var M in tg) for (int r = 0; r < 3; r++) c[r] += M[r, 3] / tg.Count;
+            // линия целей (позвоночник): главная ось точек целей в плоскости, перпендикулярной "вверх"
+            double[] s = null;
+            if (tg.Count >= 2)
+            {
+                var C = new Matrix<double>(3, 3);
+                foreach (var M in tg)
+                {
+                    var d = new double[3];
+                    for (int r = 0; r < 3; r++) d[r] = M[r, 3] - c[r];
+                    double du = v_dot(d, up);
+                    for (int r = 0; r < 3; r++) d[r] -= du * up[r];
+                    for (int r = 0; r < 3; r++) for (int k = 0; k < 3; k++) C[r, k] += d[r] * d[k];
+                }
+                var ev = new Matrix<double>(3, 1); var evec = new Matrix<double>(3, 3);
+                CvInvoke.Eigen(C, ev, evec);
+                s = v_unit(new[] { evec[0, 0], evec[0, 1], evec[0, 2] });
+            }
+            if (s == null || Math.Abs(v_dot(s, up)) > 0.9)
+            {
+                s = new[] { 0.0, 0.0, 1.0 };     // ось Z модели (голова-ноги для КТ)
+                double su = v_dot(s, up);
+                s = v_unit(new[] { s[0] - su * up[0], s[1] - su * up[1], s[2] - su * up[2] }) ?? new[] { 1.0, 0, 0 };
+            }
+            var l = v_unit(v_cross(s, up));
+            if (combo_sim_side.SelectedIndex == 1) l = new[] { -l[0], -l[1], -l[2] };
+            double side = (double)num_sim_side.Value, below = (double)num_sim_below.Value;
+            var o = new double[3];
+            for (int r = 0; r < 3; r++) o[r] = c[r] + l[r] * side - up[r] * below;
+            // база: Z вверх, X к пациенту
+            var X = new[] { -l[0], -l[1], -l[2] };
+            var Y = v_cross(up, X);
+            var B = UtilMatr.eye_matr(4);
+            for (int r = 0; r < 3; r++) { B[r, 0] = X[r]; B[r, 1] = Y[r]; B[r, 2] = up[r]; B[r, 3] = o[r]; }
+            textBox_sim_base.Text = RobotPlacementPlanner.MatrixToText(B);
+            checkBox_place_sim.Checked = true;
+            navig_place_sim_show();
+            navig_place_report("База поставлена сбоку от линии целей: " + side + " мм вбок, " + below + " мм ниже их центра, Z базы вверх (против оси сверления), X - к пациенту.\n" +
+                "Дальше «Оценить текущую расстановку» или «Подобрать расстановку» (подбор двигает базу в её плоскости в пределах X±/Y±).");
+        }
+
+        void navig_place_sim_show()
+        {
+            var ns = navig_system;
+            var Mb = RobotPlacementPlanner.ParseMatrix(textBox_sim_base.Text);
+            if (ns?.robot == null || Mb == null) return;
+            var Mmw = ns.matrix_model_to_camera1 ?? UtilMatr.eye_matr(4);
+            ns.robot.M_base_in_world_virt = Mmw * Mb;
+            ns.robot.set_conf_robot_pulse(new double[] { 0, -90, 0, -90, 0, 0 }, false, true);
+            glControl1?.Invalidate();
+        }
+
+        void navig_place_sim_save()
+        {
+            try
+            {
+                System.IO.File.WriteAllLines(navig_place_sim_file, new[] { textBox_sim_cams.Text, textBox_sim_base.Text,
+                    num_sim_cam_dist.Value.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    combo_sim_side.SelectedIndex.ToString(), num_sim_side.Value.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    num_sim_below.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) });
+            }
+            catch (Exception) { }
+        }
+
+        void navig_place_sim_load()
+        {
+            try
+            {
+                if (!System.IO.File.Exists(navig_place_sim_file)) return;
+                var l = System.IO.File.ReadAllLines(navig_place_sim_file);
+                var ci = System.Globalization.CultureInfo.InvariantCulture;
+                decimal v;
+                if (l.Length > 0) textBox_sim_cams.Text = l[0];
+                if (l.Length > 1) textBox_sim_base.Text = l[1];
+                if (l.Length > 2 && decimal.TryParse(l[2], System.Globalization.NumberStyles.Float, ci, out v)) num_sim_cam_dist.Value = Math.Max(num_sim_cam_dist.Minimum, Math.Min(num_sim_cam_dist.Maximum, v));
+                if (l.Length > 3 && int.TryParse(l[3], out int si) && si >= 0 && si < 2) combo_sim_side.SelectedIndex = si;
+                if (l.Length > 4 && decimal.TryParse(l[4], System.Globalization.NumberStyles.Float, ci, out v)) num_sim_side.Value = Math.Max(num_sim_side.Minimum, Math.Min(num_sim_side.Maximum, v));
+                if (l.Length > 5 && decimal.TryParse(l[5], System.Globalization.NumberStyles.Float, ci, out v)) num_sim_below.Value = Math.Max(num_sim_below.Minimum, Math.Min(num_sim_below.Maximum, v));
+            }
+            catch (Exception) { }
+        }
+
         static Point3d_GL? navig_place_parse3(string text)
         {
             var p = text.Replace(',', '.').Split(new[] { ';', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
@@ -11568,15 +11759,37 @@ namespace opengl3
                     inp.target_names.Add(t.name);
                     inp.targets_in_model.Add(t.M_self.Clone());
                 }
-            if (!ns.registration_done) { err = "модель не зарегистрирована (найдите маркер на КТ)"; return null; }
-            inp.M_model_in_world = ns.matrix_model_to_camera1?.Clone();
+            bool sim = checkBox_place_sim != null && checkBox_place_sim.Checked;
+            if (!ns.registration_done && !sim) { err = "модель не зарегистрирована (найдите маркер на КТ или включите моделирование без навигации)"; return null; }
+            inp.M_model_in_world = ns.matrix_model_to_camera1?.Clone() ?? UtilMatr.eye_matr(4);
             inp.M_base_in_world = ns.robot?.M_base_in_world?.Clone();
+            List<Point3d_GL> sim_cams = null;
+            if (sim)
+            {
+                // моделирование: камеры и база задаются в системе модели (КТ) и переводятся в систему сцены,
+                // в которой сейчас стоит модель - так призрак робота показывается рядом с моделью
+                sim_cams = new List<Point3d_GL>();
+                foreach (var part in textBox_sim_cams.Text.Split(new[] { ';', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var pc = navig_place_parse3(part.Trim());
+                    if (pc == null) { err = "моделирование: камеры - ожидается «x y z; x y z», ошибка в «" + part.Trim() + "»"; return null; }
+                    sim_cams.Add(navig_place_apply(inp.M_model_in_world, pc.Value));
+                }
+                if (sim_cams.Count == 0) { err = "моделирование: не заданы камеры (кнопка «по маркеру модели»)"; return null; }
+                var Mb = RobotPlacementPlanner.ParseMatrix(textBox_sim_base.Text);
+                if (Mb == null) { err = "моделирование: база робота - 6 чисел (x; y; z; rx; ry; rz) или 16 (кнопка «рядом с целями»)"; return null; }
+                inp.M_base_in_world = inp.M_model_in_world * Mb;
+                notes += "МОДЕЛИРОВАНИЕ без навигации: камеры и база робота из полей моделирования (в системе модели)\n";
+                navig_place_sim_save();
+            }
+            if (inp.M_base_in_world == null) { err = "нет базы робота (нужна навигация или моделирование)"; return null; }
             inp.M_tool_in_flange = navig_exec_tool();
             if (inp.M_tool_in_flange == null) { err = "неверный инструмент на вкладке исполнения"; return null; }
 
             // камеры
             var cams = new List<Point3d_GL>();
-            foreach (var part in textBox_place_cams.Text.Split(new[] { ';', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            if (sim_cams != null) cams.AddRange(sim_cams);
+            else foreach (var part in textBox_place_cams.Text.Split(new[] { ';', '\n' }, StringSplitOptions.RemoveEmptyEntries))
             {
                 var p = navig_place_parse3(part.Trim().Replace(';', ' '));
                 if (p == null) { err = "камеры: ожидается «x y z; x y z», ошибка в «" + part.Trim() + "»"; return null; }

@@ -133,10 +133,17 @@ namespace opengl3
         /// </summary>
         public bool AttachByMarker(Matrix<double> M_flange_in_marker, double[][] marker_pts, out string report)
         {
+            bool ok = AttachByMarkerImpl(M_flange_in_marker, marker_pts, out report);
+            if (!ok && M_cad_in_flange == null) attach_info = "не привязан: " + report;
+            return ok;
+        }
+
+        bool AttachByMarkerImpl(Matrix<double> M_flange_in_marker, double[][] marker_pts, out string report)
+        {
             report = null;
             if (spheres_cad == null || spheres_cad.Length < 3) { report = "в drill_tool.json нет сфер маркера"; return false; }
             if (M_flange_in_marker == null) { report = "нет hand-eye маркера на фланце"; return false; }
-            if (marker_pts == null || marker_pts.Length < 3) { report = "нет точек маркера на фланце в tools_navig.json"; return false; }
+            if (marker_pts == null || marker_pts.Length < 3) { report = "нет точек маркера на фланце (нет tools_navig.json рядом с программой или в нём нет инструмента маркера фланца)"; return false; }
             var sph = new List<CtMarkerFinder.Sphere>();
             foreach (var c in spheres_cad) sph.Add(new CtMarkerFinder.Sphere { center = new Point3d_GL(c[0], c[1], c[2]), radius = sphere_radius });
             // сферы CAD и точки калибровки маркера отличаются на изготовление: допуск шире, чем при поиске на КТ
@@ -145,7 +152,12 @@ namespace opengl3
             CtMarkerFinder.Result res;
             try { res = CtMarkerFinder.MatchSpheres(sph, marker_pts); }
             finally { CtMarkerFinder.MatchTolMm = tol; }
-            if (res.error != null || res.marker_in_model == null) { report = "сферы CAD не совпали с маркером из tools_navig.json: " + res.error; return false; }
+            if (res.error != null || res.marker_in_model == null)
+            {
+                report = "сферы CAD (" + spheres_cad.Length + " шт) не совпали с точками маркера фланца из tools_navig.json (" + marker_pts.Length + " шт): " + res.error +
+                    ". Если маркер на фланце другой, задайте cad_in_flange в drill_tool.json вручную";
+                return false;
+            }
             // res.marker_in_model: точки маркера -> CAD
             var cad_in_marker = UtilOpenCV.inv(res.marker_in_model);
             M_cad_in_flange = UtilOpenCV.inv(M_flange_in_marker) * cad_in_marker;
