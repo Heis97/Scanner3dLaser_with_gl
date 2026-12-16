@@ -1314,6 +1314,7 @@ namespace opengl3
             for(int i = 0; i<solves.Length;i++)
             {
                 double cur_delt = 0;
+                if (!valid_q(solves[i])) continue;
                 for (int j = 0; j < count_calc; j++)
                 {
                     cur_delt += Math.Abs(pose1[j] - solves[i][j]);
@@ -1343,6 +1344,7 @@ namespace opengl3
             for (int i = 0; i < solves.Length; i++)
             {
                 double cur_delt = 0;
+                if (!valid_q(solves[i])) continue;
                 for (int j = 0; j < count_calc; j++)
                 {
                     cur_delt += Math.Abs(pose1[j] - solves[i][j]);
@@ -1358,12 +1360,21 @@ namespace opengl3
             if (min_val > 0.2) return -1;
             return turn;
         }
+        static bool valid_q(double[] q)
+        {
+            if (q == null || q.Length < 6) return false;
+            for (int i = 0; i < 6; i++)
+                if (double.IsNaN(q[i]) || double.IsInfinity(q[i])) return false;
+            return true;
+        }
         static public double[] comp_inv_kinem_priv_rc5_real(PositionRob posrob, int target_solve = 0)
         {
             if(target_solve < 0) return null;
             var cur_rob = RobotType.RC5;
             var solves = comp_inv_kinem(posrob, cur_rob);
-            
+            // для этой конфигурации точка недостижима (аналитическое решение null) - без исключения
+            if (solves == null || target_solve >= solves.Length || !valid_q(solves[target_solve])) return null;
+
             var posrob_start = comp_forv_kinem(solves[target_solve], 6, true, cur_rob);
             var err = posrob - posrob_start;
             var kqs = new PositionRob[6];
