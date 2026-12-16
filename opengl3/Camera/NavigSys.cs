@@ -304,6 +304,180 @@ namespace opengl3
             return mat;
         }
 
+        // ================= перекрестие и цели поверх картинки, в экранных пикселях (чётко при любом увеличении) =================
+        /// <summary>true - перекрестие и цели рисуются поверх ImageBox (paint_overlay), а не в картинку среза</summary>
+        public bool overlay_screen = true;
+
+        static System.Drawing.Color gdi_color(NavigTarget t, int alpha = 255)
+        {
+            int r = (int)Math.Max(0, Math.Min(255, 255 * t.color[0]));
+            int g = (int)Math.Max(0, Math.Min(255, 255 * t.color[1]));
+            int b = (int)Math.Max(0, Math.Min(255, 255 * t.color[2]));
+            return System.Drawing.Color.FromArgb(alpha, r, g, b);
+        }
+
+        static void draw_label(System.Drawing.Graphics g, string text, PointF p, float size, System.Drawing.Color color)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            using (var f = new System.Drawing.Font("Segoe UI", size, System.Drawing.FontStyle.Bold))
+            using (var sh = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(200, 0, 0, 0)))
+            using (var br = new System.Drawing.SolidBrush(color))
+            {
+                for (int dx = -1; dx <= 1; dx++)
+                    for (int dy = -1; dy <= 1; dy++)
+                        if (dx != 0 || dy != 0) g.DrawString(text, f, sh, p.X + dx, p.Y + dy);
+                g.DrawString(text, f, br, p);
+            }
+        }
+
+        /// <summary>
+        /// рисует перекрестие срезов и цели на Graphics ImageBox. to_screen - точка картинки среза (как её видит пользователь,
+        /// центр пикселя i - координата i) в пиксели экрана; zoom - экранных пикселей на пиксель картинки
+        /// </summary>
+        public void paint_overlay(System.Drawing.Graphics g, int ax, Func<PointF, PointF> to_screen, double zoom, List<NavigTarget> targets)
+        {
+            if (ctSliceFull == null || orig_model == null) return;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            var clip = g.VisibleClipBounds;
+
+            // перекрестие: линии через точку пересечения срезов, во всю ширину/высоту окна
+            if (vision_navig_axis)
+            {
+                var c = idx_to_view(ax, new Point3d_GL(ind_ct_image_sagit, ind_ct_image_coronal, ind_ct_image * ctSliceFull.axial_koef));
+                var cs = to_screen(c);
+                var red = System.Drawing.Color.FromArgb(200, 255, 40, 40);
+                var green = System.Drawing.Color.FromArgb(200, 40, 220, 40);
+                var blue = System.Drawing.Color.FromArgb(200, 60, 120, 255);
+                // аксиальный: гориз. - фронтальный срез (y), верт. - сагиттальный (x); сагиттальный: верт. - аксиальный (z), гориз. - y;
+                // фронтальный: гориз. - аксиальный (z), верт. - x
+                var hcol = ax == 1 ? blue : red;
+                var vcol = ax == 0 ? blue : green;
+                using (var ph = new System.Drawing.Pen(hcol, 1f))
+                using (var pv = new System.Drawing.Pen(vcol, 1f))
+                {
+                    g.DrawLine(ph, clip.Left, cs.Y, clip.Right, cs.Y);
+                    g.DrawLine(pv, cs.X, clip.Top, cs.X, clip.Bottom);
+                }
+            }
+
+            if (targets == null || targets.Count == 0 || !vision_navig_target_traj) return;
+            foreach (var t in targets)
+            {
+                if (t == selected_target) continue;
+                if (t.name != null && t.name.StartsWith(NavigSys.axis_marker_prefix) && !targets_show_all) continue;
+                if (targets_show_all) paint_target_projection(g, t, ax, to_screen, zoom, false);
+                else paint_target_cut(g, t, ax, to_screen, zoom);
+            }
+            if (selected_target != null && targets.Contains(selected_target))
+                paint_target_projection(g, selected_target, ax, to_screen, zoom, true);
+        }
+
+        void paint_target_projection(System.Drawing.Graphics g, NavigTarget t, int ax, Func<PointF, PointF> to_screen, double zoom, bool selected)
+        {
+            var i1 = model_to_idx(t.p1);
+            var i2 = model_to_idx(t.p2);
+            var a = to_screen(idx_to_view(ax, i1));
+            var b = to_screen(idx_to_view(ax, i2));
+            var col = gdi_color(t);
+            float r = (float)Math.Max(1.5, t.d / 2 / ctSliceFull.pix_xy * zoom);
+            float dx = b.X - a.X, dy = b.Y - a.Y, len = (float)Math.Sqrt(dx * dx + dy * dy);
+            using (var fill = new System.Drawing.SolidBrush(gdi_color(t, selected ? 70 : 40)))
+            using (var pen = new System.Drawing.Pen(gdi_color(t, selected ? 255 : 170), selected ? 1.6f : 1f))
+            {
+                if (len < 1.5f)
+                {
+                    g.FillEllipse(fill, a.X - r, a.Y - r, 2 * r, 2 * r);
+                    g.DrawEllipse(pen, a.X - r, a.Y - r, 2 * r, 2 * r);
+                }
+                else
+                {
+                    float nx = -dy / len * r, ny = dx / len * r;
+                    var poly = new[] { new PointF(a.X + nx, a.Y + ny), new PointF(b.X + nx, b.Y + ny), new PointF(b.X - nx, b.Y - ny), new PointF(a.X - nx, a.Y - ny) };
+                    g.FillPolygon(fill, poly);
+                    g.DrawPolygon(pen, poly);
+                }
+            }
+            if (!selected)
+            {
+                draw_label(g, t.name, new PointF(a.X + 4, a.Y - 16), 7.5f, gdi_color(t));
+                return;
+            }
+
+            // путь инструмента: пунктир наружу от входа
+            var dir3 = t.p2 - t.p1;
+            double l3 = dir3.magnitude();
+            if (l3 > 1e-6)
+            {
+                var u = dir3 / l3;
+                var q = to_screen(idx_to_view(ax, model_to_idx(t.p1 - u * target_approach_mm)));
+                using (var pa = new System.Drawing.Pen(gdi_color(t, 200), 1.2f) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dash })
+                    g.DrawLine(pa, a, q);
+            }
+            // ось
+            using (var pax = new System.Drawing.Pen(gdi_color(t, 230), 1f) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dot })
+                g.DrawLine(pax, a, b);
+            // где ось пересекает текущий срез: красный крестик
+            double d1 = idx_depth(ax, i1), d2 = idx_depth(ax, i2), dc = slice_depth(ax);
+            if (Math.Abs(d2 - d1) > 1e-6)
+            {
+                double s = (dc - d1) / (d2 - d1);
+                if (s >= 0 && s <= 1)
+                {
+                    var c = new PointF(a.X + (float)s * dx, a.Y + (float)s * dy);
+                    using (var pr = new System.Drawing.Pen(System.Drawing.Color.Red, 1.5f))
+                    {
+                        g.DrawLine(pr, c.X - 4, c.Y - 4, c.X + 4, c.Y + 4);
+                        g.DrawLine(pr, c.X - 4, c.Y + 4, c.X + 4, c.Y - 4);
+                    }
+                }
+            }
+            // ручки: вход - круг, конец - квадрат (постоянного экранного размера)
+            using (var wb = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(230, 255, 255, 255)))
+            using (var ph = new System.Drawing.Pen(col, 2f))
+            {
+                g.FillEllipse(wb, a.X - 6, a.Y - 6, 12, 12);
+                g.DrawEllipse(ph, a.X - 6, a.Y - 6, 12, 12);
+                g.FillRectangle(wb, b.X - 5, b.Y - 5, 10, 10);
+                g.DrawRectangle(ph, b.X - 5, b.Y - 5, 10, 10);
+            }
+            // подпись: имя и длина
+            var ci = System.Globalization.CultureInfo.InvariantCulture;
+            draw_label(g, t.name + "  L " + t.l.ToString("0.#", ci) + "  D " + t.d.ToString("0.#", ci), new PointF(a.X + 9, a.Y - 20), 8.5f, System.Drawing.Color.White);
+        }
+
+        /// <summary>часть цели в текущем срезе (в пределах радиуса + допуск): полупрозрачная полоса толщиной D с подписью</summary>
+        void paint_target_cut(System.Drawing.Graphics g, NavigTarget t, int ax, Func<PointF, PointF> to_screen, double zoom)
+        {
+            var i1 = model_to_idx(t.p1);
+            var i2 = model_to_idx(t.p2);
+            double d1 = idx_depth(ax, i1), d2 = idx_depth(ax, i2), dc = slice_depth(ax);
+            double tol = (t.d / 2 + target_slice_tol_mm) / ctSliceFull.pix_xy;
+            double s0, s1;
+            if (Math.Abs(d2 - d1) < 1e-6)
+            {
+                if (Math.Abs(d1 - dc) > tol) return;
+                s0 = 0; s1 = 1;
+            }
+            else
+            {
+                s0 = (dc - tol - d1) / (d2 - d1);
+                s1 = (dc + tol - d1) / (d2 - d1);
+                if (s0 > s1) { var tmp = s0; s0 = s1; s1 = tmp; }
+                s0 = Math.Max(0, s0); s1 = Math.Min(1, s1);
+                if (s0 > s1) return;
+            }
+            var a = to_screen(idx_to_view(ax, i1));
+            var b = to_screen(idx_to_view(ax, i2));
+            var q0 = new PointF(a.X + (float)s0 * (b.X - a.X), a.Y + (float)s0 * (b.Y - a.Y));
+            var q1 = new PointF(a.X + (float)s1 * (b.X - a.X), a.Y + (float)s1 * (b.Y - a.Y));
+            float w = (float)Math.Max(2, t.d / ctSliceFull.pix_xy * zoom);
+            using (var pen = new System.Drawing.Pen(gdi_color(t, 150), w) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round })
+                g.DrawLine(pen, q0, q1);
+            using (var po = new System.Drawing.Pen(gdi_color(t, 255), 1f))
+                g.DrawLine(po, q0, q1);
+            draw_label(g, t.name, new PointF((q0.X + q1.X) / 2 + w / 2 + 3, (q0.Y + q1.Y) / 2 - 8), 7.5f, gdi_color(t));
+        }
+
         /// <summary>какую ручку выбранной цели задевает точка картинки v (пиксели картинки), tol - радиус захвата в пикселях картинки</summary>
         public int target_hit(int ax, PointF v, double tol)
         {
@@ -458,7 +632,7 @@ namespace opengl3
 
                 if (vision_navig_work_area) mats[0] = draw_limits_lines(mats[0], limits_ps[0], limits_ps[1]);
 
-                if (vision_navig_axis)
+                if (vision_navig_axis && !overlay_screen)
                 {
                     CvInvoke.Line(mats[0], new Point(0, ind_ct_image_coronal), new Point(mats[0].Width, ind_ct_image_coronal), new MCvScalar(0, 0, 255), 2);//X
                     CvInvoke.Line(mats[0], new Point(ind_ct_image_sagit, 0), new Point(ind_ct_image_sagit, mats[0].Height), new MCvScalar(0, 255, 0), 2);//Y
@@ -468,9 +642,8 @@ namespace opengl3
                     mats[0] = draw_navig_frame(mats[0], main_frame_len, 2);
                 }
 
-                if (targets.Count > 0 && vision_navig_target_traj)
+                if (targets.Count > 0 && vision_navig_target_traj && !overlay_screen)
                 {
-
                     mats[0] = draw_navig_targets(mats[0], targets, 2);
                 }
 
@@ -485,7 +658,7 @@ namespace opengl3
 
                 if (vision_navig_work_area) mats[1] = draw_limits_lines(mats[1], limits_ps[2], limits_ps[1]);
 
-                if (vision_navig_axis)
+                if (vision_navig_axis && !overlay_screen)
                 {
                     CvInvoke.Line(mats[1], new Point((int)(ind_ct_image * ctSliceFull.axial_koef), 0), new Point((int)(ind_ct_image * ctSliceFull.axial_koef), mats[1].Height), new MCvScalar(255, 0, 0), 2);//Z
                     CvInvoke.Line(mats[1], new Point(0, ind_ct_image_coronal), new Point(mats[1].Width, ind_ct_image_coronal), new MCvScalar(0, 0, 255), 2);//Y
@@ -495,7 +668,7 @@ namespace opengl3
                     mats[1] = draw_navig_frame(mats[1], main_frame_len, 0);
                 }
 
-                if (targets.Count > 0 && vision_navig_target_traj)
+                if (targets.Count > 0 && vision_navig_target_traj && !overlay_screen)
                 {
                     mats[1] = draw_navig_targets(mats[1], targets, 0);
                 }
@@ -511,7 +684,7 @@ namespace opengl3
 
                 if (vision_navig_work_area) mats[2] = draw_limits_lines(mats[2], limits_ps[2], limits_ps[0]);
 
-                if (vision_navig_axis)
+                if (vision_navig_axis && !overlay_screen)
                 {
                     CvInvoke.Line(mats[2], new Point((int)(ind_ct_image * ctSliceFull.axial_koef), 0), new Point((int)(ind_ct_image * ctSliceFull.axial_koef), mats[2].Height), new MCvScalar(255, 0, 0), 2);//Z
                     CvInvoke.Line(mats[2], new Point(0, ind_ct_image_sagit), new Point(mats[2].Width, ind_ct_image_sagit), new MCvScalar(0, 255, 0), 2);//X
@@ -520,7 +693,7 @@ namespace opengl3
                 {
                     mats[2] = draw_navig_frame(mats[2], main_frame_len, 1);
                 }
-                if (targets.Count > 0 && vision_navig_target_traj)
+                if (targets.Count > 0 && vision_navig_target_traj && !overlay_screen)
                 {
                     mats[2] = draw_navig_targets(mats[2], targets, 1);
                 }

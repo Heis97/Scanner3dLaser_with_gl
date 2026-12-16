@@ -12475,9 +12475,11 @@ namespace opengl3
 
         // ================= цели на срезах КТ: выбор, переход, правка мышью =================
         CheckBox checkBox_navig_targets_all;
+        CheckBox checkBox_navig_ct_smooth;
         int navig_drag_ax = -1, navig_drag_handle = NavigModel.handle_none;
         PointF navig_drag_prev;
-        ImageBox.FunctionalModeOption navig_drag_mode_saved = ImageBox.FunctionalModeOption.Everything;
+        /// <summary>режим ImageBox до наведения на ручку цели (пока курсор над ручкой - Minimum: нет рамки увеличения)</summary>
+        Dictionary<ImageBox, ImageBox.FunctionalModeOption> navig_box_mode_saved = new Dictionary<ImageBox, ImageBox.FunctionalModeOption>();
 
         /// <summary>подписать срезы КТ на мышь и добавить переключатель отображения целей</summary>
         void navig_targets_ui_init()
@@ -12491,7 +12493,17 @@ namespace opengl3
                 boxes[k].MouseMove += (s, e) => navig_slice_mouse_move((ImageBox)s, ax, e);
                 boxes[k].MouseUp += (s, e) => navig_slice_mouse_up((ImageBox)s, ax, e);
                 boxes[k].MouseDoubleClick += (s, e) => navig_slice_double_click((ImageBox)s, ax, e);
+                boxes[k].MouseLeave += (s, e) => { if (navig_drag_handle == NavigModel.handle_none) navig_box_mode_restore((ImageBox)s); };
+                boxes[k].Paint += (s, e) => navig_slice_paint((ImageBox)s, ax, e);
+                boxes[k].InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
             }
+            checkBox_navig_ct_smooth = new CheckBox { Text = "Сглаживать КТ при увеличении", Location = new Point(6, 262), AutoSize = true, Checked = true };
+            checkBox_navig_ct_smooth.CheckedChanged += (s, e) =>
+            {
+                var mode = checkBox_navig_ct_smooth.Checked ? System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear : System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+                foreach (var b in boxes) { b.InterpolationMode = mode; b.Invalidate(); }
+            };
+            tabPage_navig_target.Controls.Add(checkBox_navig_ct_smooth);
 
             checkBox_navig_targets_all = new CheckBox { Text = "Все цели целиком", Location = new Point(6, 82), AutoSize = true };
             checkBox_navig_targets_all.CheckedChanged += (s, e) =>
@@ -12517,11 +12529,55 @@ namespace opengl3
             navig_system.model.redraw_navig_slices(navig_system.targets, ref imageBox_navig_axial, ref imageBox_navig_sagital, ref imageBox_navig_coronal);
         }
 
-        /// <summary>пиксель картинки среза под курсором (с учётом масштаба и прокрутки ImageBox)</summary>
+        /// <summary>точка картинки среза под курсором (центр пикселя i - координата i), с учётом масштаба и прокрутки ImageBox</summary>
         static PointF navig_view_point(ImageBox ib, MouseEventArgs e)
         {
             double zoom = ib.ZoomScale > 1e-6 ? ib.ZoomScale : 1;
-            return new PointF((float)(e.X / zoom + ib.HorizontalScrollBar.Value), (float)(e.Y / zoom + ib.VerticalScrollBar.Value));
+            return new PointF((float)(e.X / zoom + ib.HorizontalScrollBar.Value - 0.5), (float)(e.Y / zoom + ib.VerticalScrollBar.Value - 0.5));
+        }
+
+        /// <summary>обратное: точка картинки -> пиксель экрана ImageBox</summary>
+        static PointF navig_screen_point(ImageBox ib, PointF v)
+        {
+            double zoom = ib.ZoomScale > 1e-6 ? ib.ZoomScale : 1;
+            return new PointF((float)((v.X + 0.5 - ib.HorizontalScrollBar.Value) * zoom), (float)((v.Y + 0.5 - ib.VerticalScrollBar.Value) * zoom));
+        }
+
+        /// <summary>перекрестие и цели поверх картинки: в экранных пикселях, без системы координат, которую ставит ImageBox</summary>
+        void navig_slice_paint(ImageBox ib, int ax, PaintEventArgs e)
+        {
+            if (!navig_slices_ready() || ib.Image == null) return;
+            var st = e.Graphics.Save();
+            try
+            {
+                e.Graphics.ResetTransform();
+                double zoom = ib.ZoomScale > 1e-6 ? ib.ZoomScale : 1;
+                navig_system.model.paint_overlay(e.Graphics, ax, v => navig_screen_point(ib, v), zoom, navig_system.targets);
+            }
+            catch (Exception ex) { Console.WriteLine("navig_slice_paint: " + ex.Message); }
+            finally { e.Graphics.Restore(st); }
+        }
+
+        void navig_invalidate_slices()
+        {
+            imageBox_navig_axial.Invalidate();
+            imageBox_navig_sagital.Invalidate();
+            imageBox_navig_coronal.Invalidate();
+        }
+
+        /// <summary>курсор над ручкой цели: ImageBox в режим Minimum, чтобы нажатие не начинало рамку увеличения</summary>
+        void navig_box_mode_minimum(ImageBox ib)
+        {
+            if (navig_box_mode_saved.ContainsKey(ib)) return;
+            navig_box_mode_saved[ib] = ib.FunctionalMode;
+            ib.FunctionalMode = ImageBox.FunctionalModeOption.Minimum;
+        }
+        void navig_box_mode_restore(ImageBox ib)
+        {
+            if (!navig_box_mode_saved.TryGetValue(ib, out var mode)) return;
+            navig_box_mode_saved.Remove(ib);
+            ib.FunctionalMode = mode;
+            ib.Cursor = Cursors.Default;
         }
 
         bool navig_slices_ready()
@@ -12564,9 +12620,7 @@ namespace opengl3
             navig_drag_ax = ax;
             navig_drag_handle = h;
             navig_drag_prev = v;
-            // пока тянем цель, ImageBox не должен выделять область для увеличения
-            navig_drag_mode_saved = ib.FunctionalMode;
-            ib.FunctionalMode = ImageBox.FunctionalModeOption.Minimum;
+            navig_box_mode_minimum(ib);   // обычно уже включён при наведении
             ib.Cursor = Cursors.Hand;
         }
 
@@ -12577,16 +12631,16 @@ namespace opengl3
             var v = navig_view_point(ib, e);
             if (navig_drag_handle == NavigModel.handle_none || navig_drag_ax != ax)
             {
-                if (m.selected_target != null)
-                {
-                    int h = m.target_hit(ax, v, 8 / Math.Max(ib.ZoomScale, 1e-3));
-                    ib.Cursor = h == NavigModel.handle_none ? Cursors.Default : Cursors.Hand;
-                }
+                if (e.Button != MouseButtons.None) return;   // ImageBox сам двигает/выделяет - не мешаем
+                int h = m.selected_target != null ? m.target_hit(ax, v, 8 / Math.Max(ib.ZoomScale, 1e-3)) : NavigModel.handle_none;
+                if (h == NavigModel.handle_none) navig_box_mode_restore(ib);
+                else { navig_box_mode_minimum(ib); ib.Cursor = Cursors.Hand; }
                 return;
             }
             m.target_drag(ax, navig_drag_handle, v, navig_drag_prev);
             navig_drag_prev = v;
-            navig_redraw_slices();
+            // срезы не меняются - перерисовываем только то, что поверх
+            if (m.overlay_screen) navig_invalidate_slices(); else navig_redraw_slices();
         }
 
         void navig_slice_mouse_up(ImageBox ib, int ax, MouseEventArgs e)
@@ -12594,8 +12648,7 @@ namespace opengl3
             if (navig_drag_handle == NavigModel.handle_none || navig_drag_ax != ax) return;
             navig_drag_handle = NavigModel.handle_none;
             navig_drag_ax = -1;
-            ib.FunctionalMode = navig_drag_mode_saved;
-            ib.Cursor = Cursors.Default;
+            navig_box_mode_restore(ib);
             navig_target_changed(navig_system.model.selected_target);
         }
 
