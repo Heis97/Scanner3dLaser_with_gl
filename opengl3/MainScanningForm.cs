@@ -12547,6 +12547,48 @@ namespace opengl3
         /// <summary>Ind маркера на фланце робота в tools_navig.json (NavigSysVision); -1 - живая база не используется</summary>
         int robot_marker_ext_ind = 3;
         System.Windows.Forms.Button[] buttons_prop_poses_navig_robot;
+        /// <summary>
+        /// Инструменты NavigSysVision, для которых здесь нет своего (по ext_ind): оси и сферы маркера в 3d.
+        /// Список - из tools_navig.json рядом с программой; без файла - индексы 0..7 (только оси).
+        /// </summary>
+        void navig_add_ext_tools(List<NavigTool> tools)
+        {
+            var inds = new List<int>();
+            var pts = new Dictionary<int, double[][]>();
+            try
+            {
+                if (System.IO.File.Exists(navig_tools_json))
+                {
+                    var root = Newtonsoft.Json.Linq.JObject.Parse(System.IO.File.ReadAllText(navig_tools_json));
+                    if (root["tools"] is Newtonsoft.Json.Linq.JArray arr)
+                        foreach (var t in arr)
+                        {
+                            int ind = (int)t["ind"];
+                            inds.Add(ind);
+                            pts[ind] = CtMarkerFinder.LoadToolPoints(navig_tools_json, ind);
+                        }
+                }
+            }
+            catch (Exception ex) { Console.WriteLine("tools_navig.json: " + ex.Message); }
+            if (inds.Count == 0) { for (int i = 0; i < 8; i++) inds.Add(i); Console.WriteLine("Нет " + navig_tools_json + " рядом с программой: инструменты NavigSysVision 0..7 - только оси"); }
+            foreach (int ind in inds)
+            {
+                bool have = false;
+                foreach (var t in tools) if (t.ext_ind == ind) { have = true; break; }
+                if (have) continue;
+                var tool = new NavigTool(NavigMarker.get_marker_p1v2(4), NavigTool.ToolType.tp1_v1, "T" + ind, null, UtilMatr.eye_matr(4), null);
+                tool.ext_ind = ind;
+                tool.axes_len = 50;
+                if (pts.TryGetValue(ind, out var p) && p != null)
+                {
+                    tool.marker_points = new Point3d_GL[p.Length];
+                    for (int k = 0; k < p.Length; k++) tool.marker_points[k] = new Point3d_GL(p[k][0], p[k][1], p[k][2]);
+                }
+                tools.Add(tool);
+                Console.WriteLine("Инструмент NavigSysVision T" + ind + ": добавлен (оси" + (tool.marker_points != null ? " и сферы маркера" : "") + ")");
+            }
+        }
+
         void load_navig_sys_3cam()
         {
 
@@ -12588,10 +12630,13 @@ namespace opengl3
             tools.Add(navig_tool1);
             tools.Add(navig_tool2);
             if (robot_marker_ext_ind >= 0) tools.Add(navig_tool_robot);
+            int robot_tool_index = robot_marker_ext_ind >= 0 ? tools.Count - 1 : -1;
+            // остальные инструменты NavigSysVision (T2 и др.) - без них их позы приходят, но показать нечего
+            navig_add_ext_tools(tools);
            // tools.Add(navig_tool3);
             navig_system = new NavigSys();
             navig_system.tools = tools.ToArray();
-            navig_system.robot_marker_tool = robot_marker_ext_ind >= 0 ? tools.Count - 1 : -1;
+            navig_system.robot_marker_tool = robot_tool_index;
             navig_system.robot = new NavigRobotClient();
             navig_system.robot.robotType = RobotFrame.RobotType.RC5;
             navig_system.robot.live_base = navig_system.live_base;   // история поз робота пишется в живую базу

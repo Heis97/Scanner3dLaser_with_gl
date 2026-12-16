@@ -2624,9 +2624,24 @@ namespace opengl3
             return Point3d_GL.multMatr(Point3d_GL.unifPoints2d(ps_for_registr).ToArray(), matrix_model);
         }
         List<string> models_name = new List<string>();
+        /// <summary>оси системы инструмента в 3d, мм; 0 - не рисовать</summary>
+        public double axes_len = 0;
+        /// <summary>центры сфер маркера в системе инструмента (из tools_navig.json) - рисуются точками; null - нет</summary>
+        public Point3d_GL[] marker_points;
+        string name_axes, name_marker_points;
+
         public void init_draw_model_3d(GraphicGL graphic, NavigSys.SceneType cur_scene)
         {
-
+            if (axes_len > 0)
+            {
+                name_axes = graphic.addFrame(UtilMatr.eye_matr(4), axes_len, "tool_axes_" + name_3d_model);
+                models_name.Add(name_axes);
+            }
+            if (marker_points != null && marker_points.Length > 0)
+            {
+                name_marker_points = graphic.addPointMesh(marker_points, Color3d_GL.red(), "tool_pts_" + name_3d_model);
+                models_name.Add(name_marker_points);
+            }
             if (path_3d_model != null) { name_3d_model = graphic.add_buff_gl(new Model3d(path_3d_model), PrimitiveType.Triangles, name_3d_model); models_name.Add(name_3d_model); }
             if (path_3d_model_debug != null) { name_3d_model_debug = graphic.add_buff_gl(new Model3d(path_3d_model_debug), PrimitiveType.Triangles, name_3d_model_debug); models_name.Add(name_3d_model_debug); }
         }
@@ -2635,6 +2650,8 @@ namespace opengl3
 
             if (matrix_model != null && name_3d_model != null) graphic.buffersGl.setMatrobj(name_3d_model, 0, UtilMatr.to_matrix(matrix_model));
             if (matrix_frame != null && matrix_model_debug != null && path_3d_model_debug != null) graphic.buffersGl.setMatrobj(name_3d_model_debug, 0, UtilMatr.to_matrix(matrix_frame * matrix_model_debug));
+            if (matrix_frame != null && name_axes != null) graphic.buffersGl.setMatrobj(name_axes, 0, UtilMatr.to_matrix(matrix_frame));
+            if (matrix_frame != null && name_marker_points != null) graphic.buffersGl.setMatrobj(name_marker_points, 0, UtilMatr.to_matrix(matrix_frame));
             //Console.WriteLine("\n\n" + j);
 
             if (toolfunc == ToolFuncType.Registr)
