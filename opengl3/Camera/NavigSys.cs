@@ -131,51 +131,278 @@ namespace opengl3
             //add_navig_scene_obj_ct(reg_ps, NavigVision);
             // set_matr_store_navig_scene_objs_ct(NavigMatrixType.CtToModel, UtilMatr.to_matrix(ct_model_matrix),NavigVision);  
         }
+        // ================= цели на срезах КТ: отображение и правка мышью =================
+        /// <summary>выбранная цель: рисуется целиком, с ручками входа и конца</summary>
+        public NavigTarget selected_target;
+        /// <summary>false - остальные цели показываются только там, где они пересекают текущий срез; true - все целиком</summary>
+        public bool targets_show_all = false;
+        /// <summary>запас к радиусу цели, в пределах которого цель считается лежащей в срезе, мм</summary>
+        public double target_slice_tol_mm = 1.0;
+        /// <summary>длина пунктира продолжения траектории наружу от входа (путь инструмента), мм</summary>
+        public double target_approach_mm = 40;
+
+        public const int handle_none = 0, handle_entry = 1, handle_tip = 2, handle_body = 3;
+
+        /// <summary>точка модели -> индексы изотропного объёма (x, y, z) в вокселях</summary>
+        Point3d_GL model_to_idx(Point3d_GL p)
+        {
+            return (p + transf_work_mri) / ctSliceFull.pix_xy;
+        }
+        Point3d_GL idx_to_model(Point3d_GL i)
+        {
+            return i * ctSliceFull.pix_xy - transf_work_mri;
+        }
+
+        /// <summary>
+        /// точка на картинке среза (как её видит пользователь) для индексов объёма.
+        /// ax: 2 - аксиальный (x, y), 0 - сагиттальный (z, y), 1 - фронтальный (x, z: картинка повёрнута и отражена)
+        /// </summary>
+        static PointF idx_to_view(int ax, Point3d_GL i)
+        {
+            if (ax == 2) return new PointF((float)i.x, (float)i.y);
+            if (ax == 0) return new PointF((float)i.z, (float)i.y);
+            return new PointF((float)i.x, (float)i.z);
+        }
+        /// <summary>то же в координатах Mat до поворота (фронтальный срез рисуется до Rotate/Flip)</summary>
+        static PointF idx_to_mat(int ax, Point3d_GL i)
+        {
+            if (ax == 1) return new PointF((float)i.z, (float)i.x);
+            return idx_to_view(ax, i);
+        }
+        /// <summary>координата вдоль нормали к срезу, вокселей</summary>
+        static double idx_depth(int ax, Point3d_GL i)
+        {
+            return ax == 2 ? i.z : (ax == 0 ? i.x : i.y);
+        }
+        /// <summary>точка картинки + глубина -> индексы объёма</summary>
+        static Point3d_GL view_to_idx(int ax, PointF v, double depth)
+        {
+            if (ax == 2) return new Point3d_GL(v.X, v.Y, depth);
+            if (ax == 0) return new Point3d_GL(depth, v.Y, v.X);
+            return new Point3d_GL(v.X, depth, v.Y);
+        }
+        /// <summary>положение текущего среза вдоль его нормали, вокселей изотропного объёма</summary>
+        double slice_depth(int ax)
+        {
+            if (ax == 2) return ind_ct_image * ctSliceFull.axial_koef;
+            if (ax == 0) return ind_ct_image_sagit;
+            return ind_ct_image_coronal;
+        }
+
         public Mat draw_navig_targets(Mat mat, List<NavigTarget> targets, int ax = 0)//ax = 0, 1 ,2 -> x,y,z
         {
-
-            foreach (var target in targets)
+            foreach (var t in targets)
             {
-                draw_navig_target(mat, target, ax);
+                if (t == selected_target) continue;
+                if (t.name != null && t.name.StartsWith(NavigSys.axis_marker_prefix) && !targets_show_all) continue;
+                if (targets_show_all) draw_target_projection(mat, t, ax, false);
+                else draw_target_cut(mat, t, ax);
             }
-
+            if (selected_target != null && targets.Contains(selected_target))
+                draw_target_projection(mat, selected_target, ax, true);
             return mat;
         }
-        public Mat draw_navig_target(Mat mat, NavigTarget target, int ax = 0)//ax = 0, 1 ,2 -> x,y,z
+
+        public Mat draw_navig_target(Mat mat, NavigTarget target, int ax = 0)
         {
+            return draw_target_projection(mat, target, ax, false);
+        }
 
-            var tp1 = target.p1 + transf_work_mri;
-            var tp2 = target.p2 + transf_work_mri;
-            var p1_x = (int)(tp1.x / ctSliceFull.pix_xy);
-            var p1_y = (int)(tp1.y / ctSliceFull.pix_xy);
-            var p1_z = (int)(tp1.z / ctSliceFull.pix_xy);
+        static MCvScalar target_bgr(NavigTarget t, double k = 1)
+        {
+            return new MCvScalar(255 * t.color[2] * k, 255 * t.color[1] * k, 255 * t.color[0] * k);
+        }
+        static Point rnd(PointF p) { return new Point((int)Math.Round(p.X), (int)Math.Round(p.Y)); }
 
-            var p2_x = (int)(tp2.x / ctSliceFull.pix_xy);
-            var p2_y = (int)(tp2.y / ctSliceFull.pix_xy);
-            var p2_z = (int)(tp2.z / ctSliceFull.pix_xy);
-
-            if (ax == 0)
+        /// <summary>проекция цели на срез: контур цилиндра диаметром D; у выбранной - ручки и путь инструмента</summary>
+        Mat draw_target_projection(Mat mat, NavigTarget t, int ax, bool selected)
+        {
+            var i1 = model_to_idx(t.p1);
+            var i2 = model_to_idx(t.p2);
+            var a = idx_to_mat(ax, i1);
+            var b = idx_to_mat(ax, i2);
+            var col = target_bgr(t);
+            double r = Math.Max(1, t.d / 2 / ctSliceFull.pix_xy);
+            double dx = b.X - a.X, dy = b.Y - a.Y, len = Math.Sqrt(dx * dx + dy * dy);
+            int th = selected ? 2 : 1;
+            if (len < 1)
             {
-                var p1 = new Point(p1_z, p1_y);
-                var p2 = new Point(p2_z, p2_y);
-                CvInvoke.Line(mat, p1, p2, new MCvScalar(255 * target.color[2], 255 * target.color[1], 255 * target.color[0]), 2);
+                CvInvoke.Circle(mat, rnd(a), (int)Math.Round(r), col, th, LineType.AntiAlias);
             }
-
-            if (ax == 1)
+            else
             {
-                var p1 = new Point(p1_z, p1_x);
-                var p2 = new Point(p2_z, p2_x);
-                CvInvoke.Line(mat, p1, p2, new MCvScalar(255 * target.color[2], 255 * target.color[1], 255 * target.color[0]), 2);
+                double nx = -dy / len * r, ny = dx / len * r;
+                var poly = new[] {
+                    new Point((int)Math.Round(a.X + nx), (int)Math.Round(a.Y + ny)), new Point((int)Math.Round(b.X + nx), (int)Math.Round(b.Y + ny)),
+                    new Point((int)Math.Round(b.X - nx), (int)Math.Round(b.Y - ny)), new Point((int)Math.Round(a.X - nx), (int)Math.Round(a.Y - ny)) };
+                using (var vp = new VectorOfPoint(poly)) CvInvoke.Polylines(mat, vp, true, col, th, LineType.AntiAlias);
             }
+            if (!selected) return mat;
 
-            if (ax == 2)
+            // путь инструмента: пунктир наружу от входа
+            var dir3 = t.p2 - t.p1;
+            double l3 = dir3.magnitude();
+            if (l3 > 1e-6)
             {
-                var p1 = new Point(p1_x, p1_y);
-                var p2 = new Point(p2_x, p2_y);
-                CvInvoke.Line(mat, p1, p2, new MCvScalar(255 * target.color[2], 255 * target.color[1], 255 * target.color[0]), 2);
+                var u = dir3 / l3;
+                for (double s = 0; s < target_approach_mm; s += 6)
+                {
+                    var q1 = idx_to_mat(ax, model_to_idx(t.p1 - u * s));
+                    var q2 = idx_to_mat(ax, model_to_idx(t.p1 - u * Math.Min(s + 3, target_approach_mm)));
+                    CvInvoke.Line(mat, rnd(q1), rnd(q2), col, 1, LineType.AntiAlias);
+                }
             }
-
+            // ось и ручки: вход - круг, конец - квадрат
+            CvInvoke.Line(mat, rnd(a), rnd(b), col, 1, LineType.AntiAlias);
+            CvInvoke.Circle(mat, rnd(a), 5, new MCvScalar(255, 255, 255), -1, LineType.AntiAlias);
+            CvInvoke.Circle(mat, rnd(a), 5, col, 2, LineType.AntiAlias);
+            var bp = rnd(b);
+            CvInvoke.Rectangle(mat, new Rectangle(bp.X - 4, bp.Y - 4, 9, 9), new MCvScalar(255, 255, 255), -1);
+            CvInvoke.Rectangle(mat, new Rectangle(bp.X - 4, bp.Y - 4, 9, 9), col, 2);
+            // где ось пересекает текущий срез
+            double d1 = idx_depth(ax, i1), d2 = idx_depth(ax, i2), dc = slice_depth(ax);
+            if (Math.Abs(d2 - d1) > 1e-6)
+            {
+                double s = (dc - d1) / (d2 - d1);
+                if (s >= 0 && s <= 1)
+                {
+                    var c = new PointF(a.X + (float)s * (b.X - a.X), a.Y + (float)s * (b.Y - a.Y));
+                    CvInvoke.Circle(mat, rnd(c), 3, new MCvScalar(0, 0, 255), -1, LineType.AntiAlias);
+                }
+            }
             return mat;
+        }
+
+        /// <summary>часть цели, лежащая в текущем срезе (в пределах радиуса + допуск): тонкая линия; вне среза цель не видна</summary>
+        Mat draw_target_cut(Mat mat, NavigTarget t, int ax)
+        {
+            var i1 = model_to_idx(t.p1);
+            var i2 = model_to_idx(t.p2);
+            double d1 = idx_depth(ax, i1), d2 = idx_depth(ax, i2), dc = slice_depth(ax);
+            double tol = (t.d / 2 + target_slice_tol_mm) / ctSliceFull.pix_xy;
+            double s0, s1;
+            if (Math.Abs(d2 - d1) < 1e-6)
+            {
+                if (Math.Abs(d1 - dc) > tol) return mat;
+                s0 = 0; s1 = 1;
+            }
+            else
+            {
+                s0 = (dc - tol - d1) / (d2 - d1);
+                s1 = (dc + tol - d1) / (d2 - d1);
+                if (s0 > s1) { var tmp = s0; s0 = s1; s1 = tmp; }
+                s0 = Math.Max(0, s0); s1 = Math.Min(1, s1);
+                if (s0 > s1) return mat;
+            }
+            var a = idx_to_mat(ax, i1);
+            var b = idx_to_mat(ax, i2);
+            var q0 = new PointF(a.X + (float)s0 * (b.X - a.X), a.Y + (float)s0 * (b.Y - a.Y));
+            var q1 = new PointF(a.X + (float)s1 * (b.X - a.X), a.Y + (float)s1 * (b.Y - a.Y));
+            var col = target_bgr(t, 0.8);
+            int w = Math.Max(1, (int)Math.Round(t.d / ctSliceFull.pix_xy));
+            CvInvoke.Line(mat, rnd(q0), rnd(q1), col, Math.Min(w, 6), LineType.AntiAlias);
+            return mat;
+        }
+
+        /// <summary>какую ручку выбранной цели задевает точка картинки v (пиксели картинки), tol - радиус захвата в пикселях картинки</summary>
+        public int target_hit(int ax, PointF v, double tol)
+        {
+            var t = selected_target;
+            if (t == null || ctSliceFull == null) return handle_none;
+            var a = idx_to_view(ax, model_to_idx(t.p1));
+            var b = idx_to_view(ax, model_to_idx(t.p2));
+            double da = Math.Sqrt((v.X - a.X) * (v.X - a.X) + (v.Y - a.Y) * (v.Y - a.Y));
+            double db = Math.Sqrt((v.X - b.X) * (v.X - b.X) + (v.Y - b.Y) * (v.Y - b.Y));
+            if (da <= tol && da <= db) return handle_entry;
+            if (db <= tol) return handle_tip;
+            // расстояние до отрезка
+            double ex = b.X - a.X, ey = b.Y - a.Y, l2 = ex * ex + ey * ey;
+            if (l2 > 1e-6)
+            {
+                double s = ((v.X - a.X) * ex + (v.Y - a.Y) * ey) / l2;
+                if (s > 0 && s < 1)
+                {
+                    double px = a.X + s * ex - v.X, py = a.Y + s * ey - v.Y;
+                    if (Math.Sqrt(px * px + py * py) <= Math.Max(tol, selected_target.d / 2 / ctSliceFull.pix_xy)) return handle_body;
+                }
+            }
+            return handle_none;
+        }
+
+        /// <summary>
+        /// перетащить ручку выбранной цели в точку картинки v. Меняются только две координаты в плоскости среза,
+        /// глубина ручки сохраняется. Вход и конец двигаются независимо (второй конец на месте), handle_body - сдвиг целиком на delta.
+        /// </summary>
+        public void target_drag(int ax, int handle, PointF v, PointF v_prev)
+        {
+            var t = selected_target;
+            if (t == null || handle == handle_none) return;
+            if (handle == handle_entry)
+            {
+                var i = model_to_idx(t.p1);
+                t.set_entry_keep_tip(idx_to_model(view_to_idx(ax, v, idx_depth(ax, i))));
+            }
+            else if (handle == handle_tip)
+            {
+                var i = model_to_idx(t.p2);
+                t.set_tip(idx_to_model(view_to_idx(ax, v, idx_depth(ax, i))));
+            }
+            else
+            {
+                var i = model_to_idx(t.p1);
+                var a0 = idx_to_view(ax, i);
+                var a1 = new PointF(a0.X + v.X - v_prev.X, a0.Y + v.Y - v_prev.Y);
+                var p = idx_to_model(view_to_idx(ax, a1, idx_depth(ax, i)));
+                t.X = p.x; t.Y = p.y; t.Z = p.z;
+            }
+        }
+
+        /// <summary>точка модели, в которую указывает пиксель картинки на текущем срезе</summary>
+        public Point3d_GL view_point_to_model(int ax, PointF v)
+        {
+            return idx_to_model(view_to_idx(ax, v, slice_depth(ax)));
+        }
+
+        /// <summary>поставить все три среза через точку модели (номера срезов: аксиальный - исходный, остальные - изотропные)</summary>
+        public void goto_model_point(Point3d_GL p)
+        {
+            if (ctSliceFull == null || orig_model == null) return;
+            var i = model_to_idx(p);
+            int nAx = ctSliceFull.SlicesAxial_mat.Count, nSag = ctSliceFull.SlicesSagital.Count, nCor = ctSliceFull.SlicesCoronal.Count;
+            double koef = ctSliceFull.axial_koef > 0 ? ctSliceFull.axial_koef : 1;
+            ind_ct_image = Math.Max(0, Math.Min(nAx - 2, (int)Math.Round(i.z / koef)));
+            ind_ct_image_sagit = Math.Max(0, Math.Min(nSag - 2, (int)Math.Round(i.x)));
+            ind_ct_image_coronal = Math.Max(0, Math.Min(nCor - 2, (int)Math.Round(i.y)));
+            ct_projections[0] = ctSliceFull.SlicesAxial_mat[ind_ct_image].Clone();
+            ct_projections[1] = ctSliceFull.SlicesSagital[ind_ct_image_sagit].Clone();
+            ct_projections[2] = ctSliceFull.SlicesCoronal[ind_ct_image_coronal].Clone();
+        }
+
+        /// <summary>точка модели внутри тела или стола по КТ: воксель не темнее thr (0..255, как в orig_model)</summary>
+        public bool is_body(Point3d_GL p_model, byte thr)
+        {
+            if (orig_model == null || ctSliceFull == null) return false;
+            var i = model_to_idx(p_model);
+            int x = (int)Math.Round(i.x), y = (int)Math.Round(i.y), z = (int)Math.Round(i.z);
+            if (x < 0 || y < 0 || z < 0 || x >= orig_model.GetLength(0) || y >= orig_model.GetLength(1) || z >= orig_model.GetLength(2)) return false;
+            return orig_model[x, y, z] >= thr;
+        }
+
+        /// <summary>границы объёма КТ в системе модели</summary>
+        public bool model_bounds(out Point3d_GL mn, out Point3d_GL mx)
+        {
+            mn = new Point3d_GL(); mx = new Point3d_GL();
+            if (orig_model == null || ctSliceFull == null) return false;
+            mn = idx_to_model(new Point3d_GL(0, 0, 0));
+            mx = idx_to_model(new Point3d_GL(orig_model.GetLength(0) - 1, orig_model.GetLength(1) - 1, orig_model.GetLength(2) - 1));
+            return true;
+        }
+
+        /// <summary>текущая точка пересечения трёх срезов в системе модели</summary>
+        public Point3d_GL current_cross_point()
+        {
+            double koef = ctSliceFull.axial_koef > 0 ? ctSliceFull.axial_koef : 1;
+            return idx_to_model(new Point3d_GL(ind_ct_image_sagit, ind_ct_image_coronal, ind_ct_image * koef));
         }
         public Mat draw_navig_frame(Mat mat, double frame_len, int ax = 0)//ax = 0, 1 ,2 -> x,y,z
         {
@@ -380,9 +607,9 @@ namespace opengl3
 
 
         public double x;
-        [Description("Координата X")]
-        [Category("Положение")]
-        [DisplayName("X")]
+        [Description("Точка входа X, мм (система модели). Меняет положение всей цели, направление сохраняется")]
+        [Category("Вход, мм")]
+        [DisplayName("Вход X")]
         [Editor(typeof(DoubleUpDownEditor), typeof(UITypeEditor))]
         public double X
         {
@@ -391,9 +618,9 @@ namespace opengl3
         }
 
         public double y;
-        [Description("Координата Y")]
-        [Category("Положение")]
-        [DisplayName("Y")]
+        [Description("Точка входа Y, мм (система модели). Меняет положение всей цели, направление сохраняется")]
+        [Category("Вход, мм")]
+        [DisplayName("Вход Y")]
         [Editor(typeof(DoubleUpDownEditor), typeof(UITypeEditor))]
         public double Y
         {
@@ -402,9 +629,9 @@ namespace opengl3
         }
 
         public double z;
-        [Description("Координата Z")]
-        [Category("Положение")]
-        [DisplayName("Z")]
+        [Description("Точка входа Z, мм (система модели). Меняет положение всей цели, направление сохраняется")]
+        [Category("Вход, мм")]
+        [DisplayName("Вход Z")]
         [Editor(typeof(DoubleUpDownEditor), typeof(UITypeEditor))]
         public double Z
         {
@@ -413,8 +640,8 @@ namespace opengl3
         }
 
         public double a;
-        [Description("Координата A")]
-        [Category("Положение")]
+        [Description("Угол A, градусы (направление цели). Удобнее менять концом цели")]
+        [Category("Углы, град")]
         [DisplayName("A")]
         [Editor(typeof(DoubleUpDownEditorAngle), typeof(UITypeEditor))]
         public double A
@@ -424,8 +651,8 @@ namespace opengl3
         }
 
         public double b;
-        [Description("Координата B")]
-        [Category("Положение")]
+        [Description("Угол B, градусы (направление цели). Удобнее менять концом цели")]
+        [Category("Углы, град")]
         [DisplayName("B")]
         public double B
         {
@@ -434,13 +661,63 @@ namespace opengl3
         }
 
         public double c;
-        [Description("Координата C")]
-        [Category("Положение")]
+        [Description("Угол C, градусы (направление цели). Удобнее менять концом цели")]
+        [Category("Углы, град")]
         [DisplayName("C")]
         public double C
         {
             get { return c; }
             set { c = value; update_intrisic_param(); }
+        }
+
+        [Description("Конец цели X, мм. Вход остаётся на месте, меняются направление и длина L")]
+        [Category("Конец, мм")]
+        [DisplayName("Конец X")]
+        [Editor(typeof(DoubleUpDownEditor), typeof(UITypeEditor))]
+        public double TipX
+        {
+            get { return p2.x; }
+            set { set_tip(new Point3d_GL(value, p2.y, p2.z)); }
+        }
+        [Description("Конец цели Y, мм. Вход остаётся на месте, меняются направление и длина L")]
+        [Category("Конец, мм")]
+        [DisplayName("Конец Y")]
+        [Editor(typeof(DoubleUpDownEditor), typeof(UITypeEditor))]
+        public double TipY
+        {
+            get { return p2.y; }
+            set { set_tip(new Point3d_GL(p2.x, value, p2.z)); }
+        }
+        [Description("Конец цели Z, мм. Вход остаётся на месте, меняются направление и длина L")]
+        [Category("Конец, мм")]
+        [DisplayName("Конец Z")]
+        [Editor(typeof(DoubleUpDownEditor), typeof(UITypeEditor))]
+        public double TipZ
+        {
+            get { return p2.z; }
+            set { set_tip(new Point3d_GL(p2.x, p2.y, value)); }
+        }
+
+        /// <summary>новый конец цели: вход на месте, направление и длина L - по концу</summary>
+        public void set_tip(Point3d_GL tip)
+        {
+            var dir = tip - new Point3d_GL(x, y, z);
+            double n = dir.magnitude();
+            if (n < 0.5) return;
+            var ang = NavigSys.target_angles_for_dir(dir);
+            l = n; a = ang.x; b = ang.y; c = 0;
+            update_intrisic_param();
+            update_model = true;
+        }
+
+        /// <summary>новый вход цели: конец на месте, направление и длина L - по входу и концу</summary>
+        public void set_entry_keep_tip(Point3d_GL entry)
+        {
+            var tip = p2;
+            if ((tip - entry).magnitude() < 0.5) return;
+            x = entry.x; y = entry.y; z = entry.z;
+            update_intrisic_param();
+            set_tip(tip);
         }
 
         public double d = 3;
@@ -585,9 +862,61 @@ namespace opengl3
         public string[] virt_robot_models_names;
 
         public Label label_navig_robot_status_pose;
+
+        // ---------- служебные ответы робота (строки с префиксом, напр. "laser_tool ...") ----------
+        /// <summary>строка служебного ответа робота, начиная с префикса ("laser_tool ok|..."); вызывается из потока приёма</summary>
+        public event Action<string> ServiceLineReceived;
+        string _svc_tail = "";
+        void scan_service_lines(string chunk)
+        {
+            // поток TCP режется произвольно: копим неполную последнюю строку
+            var s = _svc_tail + chunk;
+            var lines = s.Split('\n');
+            _svc_tail = lines[lines.Length - 1];
+            if (_svc_tail.Length > 4096) _svc_tail = "";
+            for (int i = 0; i < lines.Length - 1; i++)
+            {
+                int k = lines[i].IndexOf("laser_tool ");
+                if (k >= 0) ServiceLineReceived?.Invoke(lines[i].Substring(k).Trim());
+            }
+        }
+        /// <summary>запросить у ПО робота результат последней калибровки TCP лазером (ответ - "laser_tool ...")</summary>
+        public void request_laser_tool()
+        {
+            send_navig_robot(" laser_tool 1\n");
+        }
+
+        // ---------- оценка расстановки: виртуальный робот на другой базе и блок инструмента ----------
+        /// <summary>база виртуального робота в системе камер; null - как у реального</summary>
+        public Matrix<double> M_base_in_world_virt;
+        /// <summary>блок инструмента в системе фланца (рисуется на виртуальном роботе); null - не рисуется</summary>
+        public Matrix<double> M_box_in_flange;
+        string tool_box_name;
+
+        /// <summary>каркас блока инструмента: size - размеры, центр задаётся M_box_in_flange; size = null - убрать</summary>
+        public void set_tool_box(GraphicGL graphic, Point3d_GL? size)
+        {
+            if (graphic == null) return;
+            if (tool_box_name != null) { graphic.remove_buff_gl_id(tool_box_name); models_name.Remove(tool_box_name); tool_box_name = null; }
+            if (size == null) return;
+            double hx = size.Value.x / 2, hy = size.Value.y / 2, hz = size.Value.z / 2;
+            var v = new List<float>();
+            var c = new List<float>();
+            int[][] e = { new[] { 0, 1 }, new[] { 1, 3 }, new[] { 3, 2 }, new[] { 2, 0 }, new[] { 4, 5 }, new[] { 5, 7 }, new[] { 7, 6 }, new[] { 6, 4 }, new[] { 0, 4 }, new[] { 1, 5 }, new[] { 2, 6 }, new[] { 3, 7 } };
+            foreach (var ed in e)
+                foreach (var k in ed)
+                {
+                    v.Add((float)((k & 1) != 0 ? hx : -hx)); v.Add((float)((k & 2) != 0 ? hy : -hy)); v.Add((float)((k & 4) != 0 ? hz : -hz));
+                    c.Add(1f); c.Add(0.6f); c.Add(0f);
+                }
+            tool_box_name = graphic.addMeshColor(v.ToArray(), c.ToArray(), PrimitiveType.Lines, "navig_tool_box");
+            models_name.Add(tool_box_name);
+        }
+
         protected override void OnMessageReceived(string message)
         {
             //Interlocked.Increment(ref _messageCounter);
+            if (message != null) scan_service_lines(message);
             if (message != null)
             {
                 // время приёма - сразу, до разбора: по нему углы сопоставляются с кадрами камер
@@ -732,24 +1061,27 @@ namespace opengl3
         }
         public void draw_model_3d(GraphicGL graphic, NavigSys.SceneType cur_scene, bool visible)
         {
+            // база виртуального робота: своя (оценка расстановки) или как у реального
+            var base_m = cur_scene == NavigSys.SceneType.camera1 && M_base_in_world != null ? M_base_in_world : UtilMatr.eye_matr(4);
+            var base_v = base_m;
+            if (M_base_in_world_virt != null && M_base_in_world != null)
+                base_v = cur_scene == NavigSys.SceneType.camera1 ? M_base_in_world_virt : UtilOpenCV.inv(M_base_in_world) * M_base_in_world_virt;
+            var base_m_f = UtilMatr.to_matrix(base_m);
+            var base_v_f = UtilMatr.to_matrix(base_v);
             for (int i = 0; i <= 7; i++)
             {
-                if (cur_scene == NavigSys.SceneType.camera1)
-                {
-                    graphic.buffersGl.setMatrobj(virt_robot_name[i], 0, UtilMatr.to_matrix(M_base_in_world) * qms_virt[i]);
-                    graphic.buffersGl.setMatrobj(real_robot_name[i], 0, UtilMatr.to_matrix(M_base_in_world) * qms[i]);
-                }
-                else
-                {
-                    graphic.buffersGl.setMatrobj(virt_robot_name[i], 0, qms_virt[i]);
-                    graphic.buffersGl.setMatrobj(real_robot_name[i], 0, qms[i]);
-                }
+                graphic.buffersGl.setMatrobj(virt_robot_name[i], 0, base_v_f * qms_virt[i]);
+                graphic.buffersGl.setMatrobj(real_robot_name[i], 0, base_m_f * qms[i]);
             }
 
             // оси инструмента: фланец (прямая кинематика) * инструмент во фланце
-            var base_m = cur_scene == NavigSys.SceneType.camera1 && M_base_in_world != null ? M_base_in_world : UtilMatr.eye_matr(4);
             set_tool_frame(graphic, tool_frame_real, base_m, q_real, q_real_rad);
-            set_tool_frame(graphic, tool_frame_virt, base_m, q_virt, q_virt_rad);
+            set_tool_frame(graphic, tool_frame_virt, base_v, q_virt, q_virt_rad);
+            if (tool_box_name != null && M_box_in_flange != null && q_virt != null)
+            {
+                var Mf = flange_in_base(q_virt, q_virt_rad);
+                if (Mf != null) graphic.buffersGl.setMatrobj(tool_box_name, 0, UtilMatr.to_matrix(base_v * Mf * M_box_in_flange));
+            }
             set_force_arrow(graphic, base_m, visible);
 
             for (int i = 0; i < models_name.Count; i++)

@@ -8821,6 +8821,7 @@ namespace opengl3
 
             load_navig_sys_3cam();
             navig_exec_build_ui();
+            navig_targets_ui_init();
             navig_surf_build_ui();
             drill_build_ui();
             fast_load_ct();
@@ -10976,6 +10977,7 @@ namespace opengl3
         System.Windows.Forms.Label label_exec_status;
         System.Windows.Forms.CheckBox checkBox_exec_track;
         System.Windows.Forms.CheckBox checkBox_exec_hard;
+        System.Windows.Forms.CheckBox checkBox_exec_vis;
         System.Windows.Forms.RadioButton radio_exec_show_app, radio_exec_show_tgt;
         TargetPlan exec_plan;                      // последний рассчитанный план (то, что показано на виртуальном роботе)
         NavigTarget exec_target;                   // выбранная цель
@@ -11015,13 +11017,21 @@ namespace opengl3
             }
 
             L("Инструмент во фланце: x; y; z (мм); rx; ry; rz (рад)", x, y, 400);
-            textBox_exec_tool = new System.Windows.Forms.TextBox { Text = NavigTargetPlanner.DefaultToolText, Location = new Point(x, y + 22), Size = new Size(400, 22) };
-            // оси инструмента у робота в 3d - по этой же матрице
-            textBox_exec_tool.TextChanged += (s, e) =>
+            // последний инструмент (из лазерной калибровки или введённый) хранится в navig_tool.txt
+            string tool_text = NavigTargetPlanner.DefaultToolText;
+            try
             {
-                var M = NavigTargetPlanner.ParseTool(textBox_exec_tool.Text);
-                if (M != null && navig_system?.robot != null) { navig_system.robot.M_tool_in_flange = M; glControl1.Invalidate(); }
-            };
+                if (System.IO.File.Exists(navig_tool_file))
+                {
+                    var saved = System.IO.File.ReadAllText(navig_tool_file).Trim();
+                    if (NavigTargetPlanner.ParseTool(saved) != null) tool_text = saved;
+                }
+            }
+            catch (Exception) { }
+            textBox_exec_tool = new System.Windows.Forms.TextBox { Text = tool_text, Location = new Point(x, y + 22), Size = new Size(400, 22) };
+            // оси инструмента у робота в 3d - по этой же матрице
+            textBox_exec_tool.TextChanged += (s, e) => navig_tool_text_changed();
+            B("TCP из лазерной калибровки", x + 410, y + 17, 230, (s, e) => navig_tool_from_laser());
             if (navig_system?.robot != null) navig_system.robot.M_tool_in_flange = NavigTargetPlanner.ParseTool(textBox_exec_tool.Text);
             tab.Controls.Add(textBox_exec_tool);
             y += 56;
@@ -11034,6 +11044,7 @@ namespace opengl3
             L("Скорость по оси, мм/с", x, y, 200); num_exec_lin_speed = N(x + 210, y - 2, 10, 1, 100);
             y += 36;
 
+            navig_exec_jog_build_ui(tab, x + 330, 60);
             B("Обновить список целей", x, y, 200, (s, e) => navig_exec_rebuild_targets());
             y += 40;
             flow_exec_targets = new System.Windows.Forms.FlowLayoutPanel { Location = new Point(x, y), Size = new Size(860, 170), AutoScroll = true, BorderStyle = System.Windows.Forms.BorderStyle.FixedSingle };
@@ -11048,6 +11059,8 @@ namespace opengl3
             tab.Controls.Add(radio_exec_show_app); tab.Controls.Add(radio_exec_show_tgt);
             y += 34;
             B("Пересчитать для текущего положения", x, y, 300, (s, e) => navig_exec_plan_selected(true));
+            checkBox_exec_vis = new System.Windows.Forms.CheckBox { Text = "Поворот инструмента - с видимыми маркерами (настройки на вкладке «Расстановка робота»)", Location = new Point(x + 310, y + 4), Size = new Size(560, 24) };
+            tab.Controls.Add(checkBox_exec_vis);
             y += 44;
 
             L("Робот должен быть в режиме servo (кнопка запуска servo на вкладке робота).", x, y, 600);
@@ -11120,7 +11133,529 @@ namespace opengl3
             y += 28;
             label_live_base = new System.Windows.Forms.Label { Location = new Point(x, y), Size = new Size(860, 110), Font = new System.Drawing.Font("Consolas", 9F), BorderStyle = System.Windows.Forms.BorderStyle.FixedSingle };
             tab.Controls.Add(label_live_base);
+            navig_place_build_ui();
         }
+
+        // ================= ручное смещение поперёк оси сверления =================
+        /// <summary>смещение кончика поперёк оси цели по осям X, Y инструмента, мм (входит в уставку при работе с целью)</summary>
+        double exec_jog_dx = 0, exec_jog_dy = 0;
+        /// <summary>без цели: последняя уставка ручного смещения и положение до первого шага</summary>
+        Matrix<double> exec_jog_free_M, exec_jog_free_origin;
+        System.Windows.Forms.NumericUpDown num_exec_jog_step, num_exec_jog_max;
+        System.Windows.Forms.Label label_exec_jog;
+
+        void navig_exec_jog_build_ui(System.Windows.Forms.Control tab, int gx, int gy)
+        {
+            var g = new System.Windows.Forms.GroupBox { Text = "Смещение поперёк оси сверления (оси X/Y инструмента)", Location = new Point(gx, gy), Size = new System.Drawing.Size(520, 160) };
+            tab.Controls.Add(g);
+            g.Controls.Add(new System.Windows.Forms.Label { Text = "X - красная, Y - зелёная ось инструмента в 3d", Location = new Point(8, 20), Size = new System.Drawing.Size(300, 18) });
+            g.Controls.Add(new System.Windows.Forms.Label { Text = "Шаг, мм", Location = new Point(8, 46), Size = new System.Drawing.Size(80, 20) });
+            num_exec_jog_step = new System.Windows.Forms.NumericUpDown { Location = new Point(110, 44), Size = new System.Drawing.Size(70, 22), Minimum = 0.1m, Maximum = 10m, DecimalPlaces = 1, Increment = 0.1m, Value = 0.5m };
+            g.Controls.Add(num_exec_jog_step);
+            g.Controls.Add(new System.Windows.Forms.Label { Text = "Предел, мм", Location = new Point(8, 74), Size = new System.Drawing.Size(90, 20) });
+            num_exec_jog_max = new System.Windows.Forms.NumericUpDown { Location = new Point(110, 72), Size = new System.Drawing.Size(70, 22), Minimum = 1m, Maximum = 50m, DecimalPlaces = 0, Value = 10m };
+            g.Controls.Add(num_exec_jog_max);
+            label_exec_jog = new System.Windows.Forms.Label { Location = new Point(8, 102), Size = new System.Drawing.Size(220, 50), Text = "смещение 0; 0 мм" };
+            g.Controls.Add(label_exec_jog);
+            System.Windows.Forms.Button JB(string text, int bx, int by, int w, Action a)
+            {
+                var b = new System.Windows.Forms.Button { Text = text, Location = new Point(bx, by), Size = new System.Drawing.Size(w, 32) };
+                b.Click += (s, e) => a();
+                g.Controls.Add(b);
+                return b;
+            }
+            JB("Y+", 300, 40, 60, () => navig_exec_jog(0, 1));
+            JB("X-", 236, 76, 60, () => navig_exec_jog(-1, 0));
+            JB("X+", 364, 76, 60, () => navig_exec_jog(1, 0));
+            JB("Y-", 300, 112, 60, () => navig_exec_jog(0, -1));
+            JB("Сброс", 436, 76, 76, () => navig_exec_jog(0, 0));
+        }
+
+        void navig_exec_jog_label()
+        {
+            if (label_exec_jog == null) return;
+            bool on_axis = exec_plan != null && exec_stage != ExecStage.None;
+            label_exec_jog.Text = "смещение X " + exec_jog_dx.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) +
+                "; Y " + exec_jog_dy.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " мм\n" +
+                (on_axis ? "от оси цели " + exec_plan.name : "от положения робота (цели нет)");
+        }
+
+        void navig_exec_jog_reset()
+        {
+            exec_jog_dx = exec_jog_dy = 0;
+            exec_jog_free_M = exec_jog_free_origin = null;
+            navig_exec_jog_label();
+        }
+
+        /// <summary>шаг смещения (sx, sy - направление: -1, 0, 1); (0, 0) - вернуть смещение в ноль</summary>
+        void navig_exec_jog(int sx, int sy)
+        {
+            var robot = navig_system?.robot;
+            if (robot == null || !robot.IsConnected) { navig_exec_status("Робот не подключён"); return; }
+            var tool = navig_exec_tool();
+            if (tool == null) return;
+            double step = (double)num_exec_jog_step.Value;
+            double lim = (double)num_exec_jog_max.Value;
+            bool reset = sx == 0 && sy == 0;
+            double nx = reset ? 0 : exec_jog_dx + sx * step, ny = reset ? 0 : exec_jog_dy + sy * step;
+            if (Math.Sqrt(nx * nx + ny * ny) > lim + 1e-9) { navig_exec_status("Смещение больше предела " + lim + " мм - шаг не выполнен"); return; }
+            var inv_tool = UtilOpenCV.inv(tool);
+
+            if (exec_plan != null && exec_stage != ExecStage.None)
+            {
+                // на оси цели: смещение - часть уставки, слежение и ввод по оси его сохраняют
+                if (!navig_exec_start_servo()) return;
+                exec_jog_dx = nx; exec_jog_dy = ny;
+                var M = NavigTargetPlanner.FlangeForXY(exec_plan.M_target_in_base, inv_tool, exec_plan.theta_deg, navig_exec_cur_off(), exec_jog_dx, exec_jog_dy);
+                exec_last_track_M = M;
+                robot.cart_servo.SetTarget(M);
+            }
+            else
+            {
+                // цели нет: шаг по осям X/Y инструмента от текущего положения (ось инструмента не меняется)
+                if (exec_jog_free_M == null || robot.cart_servo == null || !robot.cart_servo.IsRunning)
+                {
+                    var q = robot.get_actual_pose_deg();
+                    if (q == null) { navig_exec_status("От робота не пришла текущая поза"); return; }
+                    exec_jog_free_origin = new RobotFrame(new Pose(q, false), RobotFrame.RobotType.RC5).getMatrix();
+                    exec_jog_free_M = exec_jog_free_origin.Clone();
+                    exec_jog_dx = exec_jog_dy = 0;
+                    if (reset) { navig_exec_jog_label(); return; }
+                    nx = sx * step; ny = sy * step;
+                }
+                if (!navig_exec_start_servo()) return;
+                var shift = new Matrix<double>(4, 4);
+                shift[0, 0] = 1; shift[1, 1] = 1; shift[2, 2] = 1; shift[3, 3] = 1;
+                shift[0, 3] = nx; shift[1, 3] = ny;
+                var M = exec_jog_free_origin * tool * shift * inv_tool;
+                exec_jog_dx = nx; exec_jog_dy = ny;
+                exec_jog_free_M = M;
+                robot.cart_servo.SetTarget(M);
+            }
+            navig_exec_jog_label();
+        }
+
+        // ================= инструмент из лазерной калибровки TCP (ПО робота, laser_tcp_result.json) =================
+        const string navig_tool_file = "navig_tool.txt";
+        bool laser_tool_subscribed = false, laser_tool_waiting = false;
+
+        void navig_tool_from_laser()
+        {
+            var robot = navig_system?.robot;
+            if (robot == null || !robot.IsConnected)
+            {
+                navig_exec_status("Робот не подключён: результат лазерной калибровки берётся у ПО робота (laser_tcp_result.json).\n" +
+                    "Без связи можно вставить в поле инструмента строку «инструмент для основного ПО» из консоли робота целиком.");
+                return;
+            }
+            if (!laser_tool_subscribed)
+            {
+                robot.ServiceLineReceived += line => { try { BeginInvoke((Action)(() => navig_tool_laser_reply(line))); } catch (Exception) { } };
+                laser_tool_subscribed = true;
+            }
+            laser_tool_waiting = true;
+            robot.request_laser_tool();
+            navig_exec_status("Запрос результата лазерной калибровки у ПО робота...");
+            var t = new System.Windows.Forms.Timer { Interval = 2500 };
+            t.Tick += (s, e) =>
+            {
+                t.Stop(); t.Dispose();
+                if (!laser_tool_waiting) return;
+                laser_tool_waiting = false;
+                navig_exec_status("ПО робота не ответило. Обновите PulseApp.py (команда laser_tool)\n" +
+                    "или вставьте в поле инструмента строку «инструмент для основного ПО» из консоли робота целиком.");
+            };
+            t.Start();
+        }
+
+        /// <summary>"laser_tool ok|x; y; z; A; B; C|rms|изменение|время" / "laser_tool tcp|x; y; z|..." / "laser_tool err|текст"</summary>
+        void navig_tool_laser_reply(string line)
+        {
+            if (!laser_tool_waiting) return;
+            laser_tool_waiting = false;
+            var body = line.Length > "laser_tool".Length ? line.Substring("laser_tool".Length).Trim() : "";
+            var parts = body.Split('|');
+            var kind = parts[0].Trim();
+            if (kind == "err") { navig_exec_status("Лазерная калибровка: " + (parts.Length > 1 ? parts[1] : "ошибка")); return; }
+            var tool_text = parts.Length > 1 ? parts[1].Trim() : "";
+            var info = "";
+            if (parts.Length > 2) info += "СКО невязок " + parts[2].Trim() + " мм";
+            if (parts.Length > 3) info += ", изменение за последний проход " + parts[3].Trim() + " мм";
+            if (parts.Length > 4) info += "\nкалибровка: " + parts[4].Trim();
+            if (kind == "tcp")
+            {
+                // углов в результате нет (кончик не "axial"): положение - из калибровки, углы - прежние
+                var xyz = tool_text.Replace(',', '.').Split(new[] { ';', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                var cur = textBox_exec_tool.Text.Replace(',', '.').Split(new[] { ';', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                if (xyz.Length != 3 || cur.Length != 6) { navig_exec_status("Лазерная калибровка без углов инструмента, а текущие углы не разобрать: " + line); return; }
+                tool_text = xyz[0] + "; " + xyz[1] + "; " + xyz[2] + "; " + cur[3] + "; " + cur[4] + "; " + cur[5];
+                info += "\n(в результате нет оси инструмента - углы оставлены прежние)";
+            }
+            if (NavigTargetPlanner.ParseTool(tool_text) == null) { navig_exec_status("Не разобрать ответ робота: " + line); return; }
+            var old = textBox_exec_tool.Text;
+            textBox_exec_tool.Text = tool_text;     // TextChanged: инструмент робота в 3d + сохранение в navig_tool.txt
+            navig_exec_status("Инструмент из лазерной калибровки:\n" + tool_text + "\nбыло: " + old + "\n" + info);
+        }
+
+        /// <summary>поле инструмента: допускается вставка строки консоли робота целиком (берутся числа после последнего ':')</summary>
+        void navig_tool_text_changed()
+        {
+            var text = textBox_exec_tool.Text;
+            var M = NavigTargetPlanner.ParseTool(text);
+            if (M == null && text.Contains(":"))
+            {
+                var tail = text.Substring(text.LastIndexOf(':') + 1).Trim();
+                if (NavigTargetPlanner.ParseTool(tail) != null) { textBox_exec_tool.Text = tail; return; }
+            }
+            if (M == null) return;
+            if (navig_system?.robot != null) { navig_system.robot.M_tool_in_flange = M; glControl1.Invalidate(); }
+            try { System.IO.File.WriteAllText(navig_tool_file, text.Trim()); } catch (Exception) { }
+        }
+
+        // ================= оценка расстановки робота: досягаемость, видимость маркеров, столкновения =================
+        System.Windows.Forms.TextBox textBox_place_cams, textBox_place_mm, textBox_place_rm, textBox_place_box_c, textBox_place_box_s, textBox_place_report;
+        System.Windows.Forms.NumericUpDown num_place_link_r, num_place_margin, num_place_angle, num_place_theta, num_place_rx, num_place_ry, num_place_rz, num_place_step, num_place_body_thr;
+        System.Windows.Forms.CheckBox checkBox_place_body;
+        System.Windows.Forms.ListBox listBox_place_results, listBox_place_targets;
+        System.Windows.Forms.RadioButton radio_place_app, radio_place_tgt;
+        System.Windows.Forms.Label label_place_progress;
+        List<PlacementResult> place_results = new List<PlacementResult>();
+        System.Threading.CancellationTokenSource place_cts;
+
+        void navig_place_build_ui()
+        {
+            var parent = tabPage_navig_target_execute?.Parent as System.Windows.Forms.TabControl;
+            if (parent == null || textBox_place_cams != null) return;
+            var tab = new System.Windows.Forms.TabPage("Расстановка робота") { AutoScroll = true };
+            parent.TabPages.Add(tab);
+            int x = 10, y = 10;
+            System.Windows.Forms.Label L(string text, int lx, int ly, int w = 300)
+            {
+                var l = new System.Windows.Forms.Label { Text = text, Location = new Point(lx, ly), Size = new System.Drawing.Size(w, 20) };
+                tab.Controls.Add(l); return l;
+            }
+            System.Windows.Forms.TextBox T(int tx, int ty, int w, string text)
+            {
+                var t = new System.Windows.Forms.TextBox { Location = new Point(tx, ty), Size = new System.Drawing.Size(w, 22), Text = text };
+                tab.Controls.Add(t); return t;
+            }
+            System.Windows.Forms.NumericUpDown N(int nx, int ny, decimal val, decimal min, decimal max, int dec = 0, decimal inc = 1)
+            {
+                var n = new System.Windows.Forms.NumericUpDown { Location = new Point(nx, ny), Size = new System.Drawing.Size(80, 22), Minimum = min, Maximum = max, DecimalPlaces = dec, Increment = inc, Value = val };
+                tab.Controls.Add(n); return n;
+            }
+            System.Windows.Forms.Button B(string text, int bx, int by, int w, EventHandler h)
+            {
+                var b = new System.Windows.Forms.Button { Text = text, Location = new Point(bx, by), Size = new System.Drawing.Size(w, 30) };
+                b.Click += h; tab.Controls.Add(b); return b;
+            }
+
+            L("Камеры: центры в системе камер, мм (x y z; x y z ...)", x, y, 420);
+            textBox_place_cams = T(x + 430, y - 2, 330, "0 0 0");
+            y += 30;
+            L("Маркер модели в системе модели (x; y; z; rx; ry; rz или 16 чисел)", x, y, 420);
+            textBox_place_mm = T(x + 430, y - 2, 330, "");
+            B("текущий", x + 770, y - 4, 90, (s, e) => { var M = navig_system?.ct_marker_result?.marker_in_model; if (M != null) textBox_place_mm.Text = RobotPlacementPlanner.MatrixToText(M); else navig_place_report("Маркер модели не найден на КТ (вкладка регистрации)"); });
+            y += 30;
+            L("Маркер на фланце в системе фланца (x; y; z; rx; ry; rz или 16 чисел)", x, y, 420);
+            textBox_place_rm = T(x + 430, y - 2, 330, "");
+            B("текущий", x + 770, y - 4, 90, (s, e) => { var M = navig_system?.robot?.M_flange_in_marker; if (M != null) textBox_place_rm.Text = RobotPlacementPlanner.MatrixToText(UtilOpenCV.inv(M)); else navig_place_report("Нет hand-eye маркера на фланце"); });
+            y += 30;
+            L("Инструмент - блок в системе кончика (Z - ось сверления): центр x; y; z", x, y, 420);
+            textBox_place_box_c = T(x + 430, y - 2, 160, "0; 0; -80");
+            L("размер", x + 600, y, 60);
+            textBox_place_box_s = T(x + 660, y - 2, 100, "80; 80; 120");
+            B("показать блок", x + 770, y - 4, 120, (s, e) => navig_place_show_box_current());
+            y += 34;
+
+            L("Радиус звеньев, мм", x, y, 150); num_place_link_r = N(x + 150, y - 2, 60, 20, 200);
+            L("Запас, мм", x + 250, y, 90); num_place_margin = N(x + 340, y - 2, 15, 0, 200);
+            L("Угол обзора маркера, град", x + 440, y, 180); num_place_angle = N(x + 620, y - 2, 70, 10, 89);
+            y += 28;
+            L("Шаг поворота инструмента, град", x, y, 200); num_place_theta = N(x + 200, y - 2, 30, 5, 90);
+            checkBox_place_body = new System.Windows.Forms.CheckBox { Text = "Учитывать тело и стол по КТ, порог", Location = new Point(x + 300, y - 3), Size = new System.Drawing.Size(250, 24), Checked = true };
+            tab.Controls.Add(checkBox_place_body);
+            num_place_body_thr = N(x + 560, y - 2, 30, 1, 254);
+            L("(0..255 яркости КТ)", x + 650, y, 150);
+            y += 28;
+            L("Поиск: сдвиг базы X ±, мм", x, y, 170); num_place_rx = N(x + 170, y - 2, 400, 0, 2000, 0, 50);
+            L("Y ±", x + 260, y, 30); num_place_ry = N(x + 290, y - 2, 400, 0, 2000, 0, 50);
+            L("Z ±", x + 380, y, 30); num_place_rz = N(x + 410, y - 2, 0, 0, 1000, 0, 50);
+            L("шаг", x + 500, y, 40); num_place_step = N(x + 540, y - 2, 100, 20, 500, 0, 10);
+            y += 32;
+
+            B("Оценить текущую расстановку", x, y, 230, (s, e) => navig_place_run(false));
+            B("Подобрать расстановку", x + 240, y, 200, (s, e) => navig_place_run(true));
+            B("Стоп", x + 450, y, 80, (s, e) => place_cts?.Cancel());
+            B("Убрать призрак", x + 540, y, 140, (s, e) => navig_place_clear_ghost());
+            label_place_progress = L("", x + 690, y + 6, 200);
+            y += 38;
+
+            L("Варианты расстановки:", x, y, 300);
+            L("Цели варианта (выбор - показать робота):", x + 440, y, 330);
+            radio_place_app = new System.Windows.Forms.RadioButton { Text = "подход", Location = new Point(x + 770, y - 3), Size = new System.Drawing.Size(80, 24), Checked = true };
+            radio_place_tgt = new System.Windows.Forms.RadioButton { Text = "цель", Location = new Point(x + 850, y - 3), Size = new System.Drawing.Size(70, 24) };
+            radio_place_app.CheckedChanged += (s, e) => navig_place_show_target();
+            tab.Controls.Add(radio_place_app); tab.Controls.Add(radio_place_tgt);
+            y += 22;
+            listBox_place_results = new System.Windows.Forms.ListBox { Location = new Point(x, y), Size = new System.Drawing.Size(430, 150), HorizontalScrollbar = true };
+            listBox_place_results.SelectedIndexChanged += (s, e) => navig_place_show_result();
+            tab.Controls.Add(listBox_place_results);
+            listBox_place_targets = new System.Windows.Forms.ListBox { Location = new Point(x + 440, y), Size = new System.Drawing.Size(480, 150), HorizontalScrollbar = true };
+            listBox_place_targets.SelectedIndexChanged += (s, e) => navig_place_show_target();
+            tab.Controls.Add(listBox_place_targets);
+            y += 158;
+            textBox_place_report = new System.Windows.Forms.TextBox { Location = new Point(x, y), Size = new System.Drawing.Size(920, 230), Multiline = true, ReadOnly = true, ScrollBars = System.Windows.Forms.ScrollBars.Both, WordWrap = false, Font = new System.Drawing.Font("Consolas", 9F) };
+            tab.Controls.Add(textBox_place_report);
+            navig_place_report(
+                "Оценка: для каждой цели перебираются поворот инструмента вокруг оси и конфигурация; на точке подхода, посередине и на цели проверяются\n" +
+                "досягаемость (без резких поворотов суставов), касание сфер маркера модели звеньями и блоком инструмента, вход звеньев и блока в тело/стол по КТ,\n" +
+                "видимость маркера модели и маркера на фланце из всех камер (угол к камере и перекрытие лучей звеньями, блоком, телом).\n" +
+                "Подбор - перебор сдвигов базы робота в её плоскости XY (и по Z, если задано). Выбранный вариант показывается полупрозрачным роботом.\n" +
+                "Матрицы маркеров: кнопки «текущий» берут их из регистрации по КТ и hand-eye. Блок инструмента - корпус без свободной части сверла.");
+        }
+
+        void navig_place_report(string text)
+        {
+            if (textBox_place_report == null) return;
+            textBox_place_report.Text = text.Replace("\r", "").Replace("\n", "\r\n");
+        }
+
+        static Point3d_GL? navig_place_parse3(string text)
+        {
+            var p = text.Replace(',', '.').Split(new[] { ';', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            if (p.Length != 3) return null;
+            var v = new double[3];
+            for (int i = 0; i < 3; i++)
+                if (!double.TryParse(p[i], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v[i])) return null;
+            return new Point3d_GL(v[0], v[1], v[2]);
+        }
+
+        /// <summary>сферы маркера (tools_navig.json) по индексу инструмента в navig_system.tools</summary>
+        Point3d_GL[] navig_place_marker_pts(int tool_ind)
+        {
+            if (navig_system?.tools == null || tool_ind < 0 || tool_ind >= navig_system.tools.Length) return null;
+            int ext = navig_system.tools[tool_ind].ext_ind;
+            if (ext < 0 || !System.IO.File.Exists(navig_tools_json)) return null;
+            var ps = CtMarkerFinder.LoadToolPoints(navig_tools_json, ext);
+            if (ps == null) return null;
+            var r = new Point3d_GL[ps.Length];
+            for (int i = 0; i < ps.Length; i++) r[i] = new Point3d_GL(ps[i][0], ps[i][1], ps[i][2]);
+            return r;
+        }
+
+        /// <summary>какой стороной маркер сейчас смотрит на первую камеру (по текущей позе, если маркер виден)</summary>
+        static int navig_place_side(NavigTool t, Point3d_GL cam)
+        {
+            if (t == null || !t.visible || t.matrix_frame == null) return 0;
+            var M = t.matrix_frame;
+            double vx = cam.x - M[0, 3], vy = cam.y - M[1, 3], vz = cam.z - M[2, 3];
+            double d = vx * M[0, 2] + vy * M[1, 2] + vz * M[2, 2];
+            return d >= 0 ? 1 : -1;
+        }
+
+        /// <summary>исходные данные из текущего состояния системы и полей вкладки; err - что не так</summary>
+        PlacementInput navig_place_input(out string err, out string notes)
+        {
+            err = null; notes = "";
+            var ns = navig_system;
+            if (ns == null) { err = "нет навигационной системы"; return null; }
+            var inp = new PlacementInput();
+            if (ns.targets != null)
+                foreach (var t in ns.targets)
+                {
+                    if (t.name != null && t.name.StartsWith(NavigSys.axis_marker_prefix)) continue;
+                    inp.target_names.Add(t.name);
+                    inp.targets_in_model.Add(t.M_self.Clone());
+                }
+            if (!ns.registration_done) { err = "модель не зарегистрирована (найдите маркер на КТ)"; return null; }
+            inp.M_model_in_world = ns.matrix_model_to_camera1?.Clone();
+            inp.M_base_in_world = ns.robot?.M_base_in_world?.Clone();
+            inp.M_tool_in_flange = navig_exec_tool();
+            if (inp.M_tool_in_flange == null) { err = "неверный инструмент на вкладке исполнения"; return null; }
+
+            // камеры
+            var cams = new List<Point3d_GL>();
+            foreach (var part in textBox_place_cams.Text.Split(new[] { ';', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var p = navig_place_parse3(part.Trim().Replace(';', ' '));
+                if (p == null) { err = "камеры: ожидается «x y z; x y z», ошибка в «" + part.Trim() + "»"; return null; }
+                cams.Add(p.Value);
+            }
+            if (cams.Count == 0) { err = "не заданы камеры"; return null; }
+            inp.cameras = cams.ToArray();
+
+            // маркер модели
+            if (string.IsNullOrWhiteSpace(textBox_place_mm.Text) && ns.ct_marker_result?.marker_in_model != null)
+                textBox_place_mm.Text = RobotPlacementPlanner.MatrixToText(ns.ct_marker_result.marker_in_model);
+            inp.M_model_marker_in_model = RobotPlacementPlanner.ParseMatrix(textBox_place_mm.Text);
+            inp.model_marker_pts = navig_place_marker_pts(ns.current_model_instrument);
+            if (inp.M_model_marker_in_model == null || inp.model_marker_pts == null) { inp.M_model_marker_in_model = null; notes += "маркер модели не проверяется (нет матрицы или сфер в " + navig_tools_json + ")\n"; }
+            else
+            {
+                inp.model_marker_side = navig_place_side(ns.tools[ns.current_model_instrument], cams[0]);
+                notes += "маркер модели: " + inp.model_marker_pts.Length + " сфер, к камерам " + (inp.model_marker_side == 0 ? "любой стороной (сейчас не виден)" : "стороной " + (inp.model_marker_side > 0 ? "+Z" : "-Z")) + "\n";
+            }
+            // маркер на фланце
+            if (string.IsNullOrWhiteSpace(textBox_place_rm.Text) && ns.robot?.M_flange_in_marker != null)
+                textBox_place_rm.Text = RobotPlacementPlanner.MatrixToText(UtilOpenCV.inv(ns.robot.M_flange_in_marker));
+            inp.M_robot_marker_in_flange = RobotPlacementPlanner.ParseMatrix(textBox_place_rm.Text);
+            inp.robot_marker_pts = navig_place_marker_pts(ns.robot_marker_tool);
+            if (inp.M_robot_marker_in_flange == null || inp.robot_marker_pts == null) { inp.M_robot_marker_in_flange = null; notes += "маркер на фланце не проверяется (нет матрицы или сфер)\n"; }
+            else
+            {
+                inp.robot_marker_side = ns.robot_marker_tool >= 0 ? navig_place_side(ns.tools[ns.robot_marker_tool], cams[0]) : 0;
+                notes += "маркер на фланце: " + inp.robot_marker_pts.Length + " сфер, к камерам " + (inp.robot_marker_side == 0 ? "любой стороной (сейчас не виден)" : "стороной " + (inp.robot_marker_side > 0 ? "+Z" : "-Z")) + "\n";
+            }
+
+            var bc = navig_place_parse3(textBox_place_box_c.Text);
+            var bs = navig_place_parse3(textBox_place_box_s.Text);
+            if (bc == null || bs == null) { err = "блок инструмента: нужно по 3 числа в центре и размере"; return null; }
+            inp.box_center_in_tool = bc.Value;
+            inp.box_size = bs.Value;
+            inp.link_radius = (double)num_place_link_r.Value;
+            inp.margin = (double)num_place_margin.Value;
+            inp.max_view_angle_deg = (double)num_place_angle.Value;
+            inp.theta_step_deg = (double)num_place_theta.Value;
+            inp.safe_mm = (double)num_exec_safe.Value;
+            inp.depth_mm = (double)num_exec_depth.Value;
+            inp.range_x = (double)num_place_rx.Value;
+            inp.range_y = (double)num_place_ry.Value;
+            inp.range_z = (double)num_place_rz.Value;
+            inp.step = (double)num_place_step.Value;
+            inp.step_z = (double)num_place_step.Value;
+
+            // конфигурация: у подключённого робота - текущая (так её выберет и исполнение)
+            var q = ns.robot != null && ns.robot.IsConnected ? ns.robot.get_actual_pose_deg() : null;
+            if (q != null)
+            {
+                int turn = RobotFrame.get_current_turn(q, RobotFrame.RobotType.RC5, false);
+                if (turn >= 0) { inp.turns = new[] { turn }; inp.q_ref_deg = q; notes += "конфигурация робота: текущая (" + turn + ")\n"; }
+            }
+            else notes += "робот не подключён: перебираются все конфигурации\n";
+
+            var model = ns.model;
+            if (checkBox_place_body.Checked && model != null && model.orig_model != null && model.model_bounds(out Point3d_GL mn, out Point3d_GL mx))
+            {
+                byte thr = (byte)num_place_body_thr.Value;
+                inp.body_at_model = p => model.is_body(p, thr);
+                inp.body_min = mn; inp.body_max = mx;
+                notes += "тело и стол по КТ: да (порог " + thr + ")\n";
+            }
+            else notes += "тело и стол по КТ: не проверяются\n";
+            if (inp.targets_in_model.Count == 0) { err = "нет целей"; return null; }
+            return inp;
+        }
+
+        async void navig_place_run(bool search)
+        {
+            if (place_cts != null) { navig_place_report("Расчёт уже идёт"); return; }
+            var inp = navig_place_input(out string err, out string notes);
+            if (inp == null) { navig_place_report("Нельзя оценить: " + err); return; }
+            place_cts = new System.Threading.CancellationTokenSource();
+            var ct = place_cts.Token;
+            label_place_progress.Text = "расчёт...";
+            var t0 = DateTime.Now;
+            List<PlacementResult> res;
+            try
+            {
+                if (search)
+                {
+                    int last = -1;
+                    Action<double> prog = f =>
+                    {
+                        int pc = (int)(f * 100);
+                        if (pc == last) return;
+                        last = pc;
+                        try { BeginInvoke((Action)(() => label_place_progress.Text = "расчёт " + pc + " %")); } catch (Exception) { }
+                    };
+                    res = await System.Threading.Tasks.Task.Run(() => RobotPlacementPlanner.Search(inp, prog, ct));
+                }
+                else
+                {
+                    var r = await System.Threading.Tasks.Task.Run(() => RobotPlacementPlanner.Evaluate(inp, inp.M_base_in_world, true));
+                    res = new List<PlacementResult> { r };
+                }
+            }
+            catch (Exception ex) { res = new List<PlacementResult> { new PlacementResult { error = "ошибка расчёта: " + ex.Message } }; }
+            finally { place_cts = null; }
+            label_place_progress.Text = (ct.IsCancellationRequested ? "остановлено, " : "готово, ") + Math.Round((DateTime.Now - t0).TotalSeconds, 1) + " с";
+            place_results = res;
+            listBox_place_results.Items.Clear();
+            foreach (var r in res) listBox_place_results.Items.Add(r.Summary());
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine(notes);
+            if (res.Count > 0) sb.Append(res[0].Details());
+            if (search && res.Count > 0 && res[0].error == null)
+                sb.AppendLine("\nСдвиг - в системе базы робота (оси базы в 3d), призрак показывает робота на новом месте.");
+            navig_place_report(sb.ToString());
+            if (listBox_place_results.Items.Count > 0) listBox_place_results.SelectedIndex = 0;
+        }
+
+        PlacementResult navig_place_selected()
+        {
+            int i = listBox_place_results?.SelectedIndex ?? -1;
+            return i >= 0 && i < place_results.Count ? place_results[i] : null;
+        }
+
+        void navig_place_show_result()
+        {
+            var r = navig_place_selected();
+            listBox_place_targets.Items.Clear();
+            if (r == null || r.error != null) return;
+            foreach (var t in r.targets)
+                listBox_place_targets.Items.Add(t.ok ? t.name + ": ок, поворот " + Math.Round(t.theta_deg) + " град" : t.name + ": НЕТ - " + t.reason);
+            navig_place_report(r.Details());
+            navig_system.robot.M_base_in_world_virt = r.M_base_in_world?.Clone();
+            navig_place_set_box();
+            int first_ok = r.targets.FindIndex(t => t.ok);
+            if (first_ok >= 0) listBox_place_targets.SelectedIndex = first_ok;
+            glControl1.Invalidate();
+        }
+
+        void navig_place_show_target()
+        {
+            var r = navig_place_selected();
+            int i = listBox_place_targets?.SelectedIndex ?? -1;
+            if (r == null || i < 0 || i >= r.targets.Count) return;
+            var t = r.targets[i];
+            if (!t.ok) return;
+            var q = radio_place_tgt.Checked ? t.q_target_rad : t.q_approach_rad;
+            if (q == null) return;
+            navig_system.robot.M_base_in_world_virt = r.M_base_in_world?.Clone();
+            navig_system.robot.set_conf_robot_pulse(q, true, true);
+            glControl1.Invalidate();
+        }
+
+        void navig_place_set_box()
+        {
+            var tool = NavigTargetPlanner.ParseTool(textBox_exec_tool.Text);
+            var bc = navig_place_parse3(textBox_place_box_c.Text);
+            var bs = navig_place_parse3(textBox_place_box_s.Text);
+            if (tool == null || bc == null || bs == null) return;
+            navig_system.robot.M_box_in_flange = tool * UtilMatr.matrix_cv(bc.Value, new Point3d_GL());
+            navig_system.robot.set_tool_box(GL1, bs.Value);
+        }
+
+        /// <summary>блок инструмента на виртуальном роботе в текущей позе реального - сверить размеры с настоящим инструментом</summary>
+        void navig_place_show_box_current()
+        {
+            navig_system.robot.M_base_in_world_virt = null;
+            var q = navig_system.robot.get_actual_pose_deg();
+            if (q != null) navig_system.robot.set_conf_robot_pulse(q, false, true);
+            navig_place_set_box();
+            glControl1.Invalidate();
+        }
+
+        void navig_place_clear_ghost()
+        {
+            navig_system.robot.M_base_in_world_virt = null;
+            navig_system.robot.M_box_in_flange = null;
+            navig_system.robot.set_tool_box(GL1, null);
+            glControl1.Invalidate();
+        }
+
+
 
         #region navig_surface_registration
         // ================= уточнение регистрации КТ ощупыванием поверхности навигационным указателем =================
@@ -11308,8 +11843,16 @@ namespace opengl3
                 return null;
             }
             var q_ref = navig_system.robot.get_actual_pose_deg();
+            Func<double[], string> pose_check = null;
+            if (checkBox_exec_vis != null && checkBox_exec_vis.Checked && textBox_place_cams != null)
+            {
+                // те же проверки, что в оценке расстановки: маркеры видны, звенья и блок инструмента не задевают маркер и тело
+                var inp = navig_place_input(out string perr, out string pnotes);
+                if (inp == null) { navig_exec_status("Проверка видимости маркеров: " + perr); return null; }
+                pose_check = RobotPlacementPlanner.MakePoseChecker(inp, navig_system.robot.M_base_in_world);
+            }
             var t0 = DateTime.Now;
-            var plan = NavigTargetPlanner.Plan(exec_target.name, M_t, tool, q_ref, (double)num_exec_safe.Value, (double)num_exec_depth.Value);
+            var plan = NavigTargetPlanner.Plan(exec_target.name, M_t, tool, q_ref, (double)num_exec_safe.Value, (double)num_exec_depth.Value, pose_check);
             if (!plan.ok) { navig_exec_status(exec_target.name + ": " + plan.error); return null; }
             Console.WriteLine("exec plan " + Math.Round((DateTime.Now - t0).TotalMilliseconds) + " мс");
             return plan;
@@ -11336,6 +11879,7 @@ namespace opengl3
         {
             if (exec_plan == null) return;
             var q = radio_exec_show_tgt.Checked ? exec_plan.q_target_rad : exec_plan.q_approach_rad;
+            navig_system.robot.M_base_in_world_virt = null;          // призрак оценки расстановки убираем: план - для текущей базы
             navig_system.robot.set_conf_robot_pulse(q, true, true);
             glControl1.Invalidate();
         }
@@ -11387,6 +11931,7 @@ namespace opengl3
             exec_plan = plan;
             navig_exec_set_tracking(false);
             navig_system.robot.stop_cart_servo();
+            navig_exec_jog_reset();                                  // новый подход - без смещения поперёк оси
             navig_system.robot.send_navig_robot(" direct 0\n");      // переезд по суставам - только со сглаживанием
             navig_system.robot.send_servo_speed((double)num_exec_joint_speed.Value);
             navig_system.robot.send_navig_robot(" pose " + plan.q_approach_str + "\n");
@@ -11412,7 +11957,11 @@ namespace opengl3
             var inv_tool = UtilOpenCV.inv(navig_exec_tool());
             var tool_cur = M_cur * UtilOpenCV.inv(inv_tool);                // кончик инструмента сейчас
             var in_target = UtilOpenCV.inv(plan.M_target_in_base) * tool_cur; // он же в системе цели
-            double off_axis = Math.Sqrt(in_target[0, 3] * in_target[0, 3] + in_target[1, 3] * in_target[1, 3]);
+            // ожидаемое смещение поперёк оси (ручное смещение по осям инструмента, повёрнутым на текущий свободный угол)
+            double th_cur = Math.Atan2(in_target[1, 0], in_target[0, 0]);
+            double ex = Math.Cos(th_cur) * exec_jog_dx - Math.Sin(th_cur) * exec_jog_dy;
+            double ey = Math.Sin(th_cur) * exec_jog_dx + Math.Cos(th_cur) * exec_jog_dy;
+            double off_axis = Math.Sqrt((in_target[0, 3] - ex) * (in_target[0, 3] - ex) + (in_target[1, 3] - ey) * (in_target[1, 3] - ey));
             double axis_ang = Math.Acos(Math.Max(-1, Math.Min(1, in_target[2, 2]))) * 180 / Math.PI;
             if (off_axis > 3 || axis_ang > 3 || in_target[2, 3] < -plan.safe_mm - 5)
             {
@@ -11434,7 +11983,7 @@ namespace opengl3
             exec_ins_speed = Math.Max(0.1, (double)num_exec_lin_speed.Value);
             exec_ins_sw.Restart();
             exec_ins_active = true;
-            var M = NavigTargetPlanner.FlangeFor(plan.M_target_in_base, inv_tool, plan.theta_deg, exec_ins_from);
+            var M = NavigTargetPlanner.FlangeForXY(plan.M_target_in_base, inv_tool, plan.theta_deg, exec_ins_from, exec_jog_dx, exec_jog_dy);
             exec_last_track_M = M;
             navig_system.robot.cart_servo.SetTarget(M);
             navig_exec_status((stage == ExecStage.Target ? "Ввод по оси к цели " : "Отвод на точку подхода ") + plan.name +
@@ -11505,6 +12054,7 @@ namespace opengl3
         void navig_exec_stop(string why)
         {
             exec_ins_active = false;
+            exec_jog_free_M = null;
             navig_exec_set_tracking(false);
             navig_system.robot.stop_cart_servo();
             if (navig_system.robot.IsConnected) navig_system.robot.send_navig_robot(" direct 0\n");
@@ -11551,7 +12101,7 @@ namespace opengl3
             var inv_tool = UtilOpenCV.inv(tool);
             bool inserting = exec_ins_active;
             double off = navig_exec_cur_off();
-            var M = NavigTargetPlanner.FlangeFor(M_t, inv_tool, exec_plan.theta_deg, off);
+            var M = NavigTargetPlanner.FlangeForXY(M_t, inv_tool, exec_plan.theta_deg, off, exec_jog_dx, exec_jog_dy);
             if (exec_last_track_M != null)
             {
                 var d = navig_exec_dist(M, exec_last_track_M, out double da);
@@ -11838,6 +12388,7 @@ namespace opengl3
         private void treeView_navig_targets_AfterSelect(object sender, TreeViewEventArgs e)
         {
             propertyGrid_navig_target.SelectedObject = e.Node.Tag;
+            navig_select_target(e.Node.Tag as NavigTarget);
         }
         private void propertyGrid_navig_target_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
         {
@@ -11868,6 +12419,14 @@ namespace opengl3
             newNavigTarget.name = "Цель " + i_target;
             var color = Color3d_GL.random();
             newNavigTarget.color = new float[] { color.r, color.g, color.b, };
+            if (navig_slices_ready())
+            {
+                // новая цель - в точке пересечения срезов, 25 мм вдоль Y (вертикально на аксиальном срезе); дальше тянуть мышью
+                var c = navig_system.model.current_cross_point();
+                newNavigTarget.l = 25;
+                newNavigTarget.X = c.x; newNavigTarget.Y = c.y; newNavigTarget.Z = c.z;
+                newNavigTarget.set_tip(c + new Point3d_GL(0, 25, 0));
+            }
             navig_system.targets.Add(newNavigTarget);
             update_navig_target_represent(navig_system.targets.Count-1);
             newNavigTarget.update_model = true;
@@ -11899,6 +12458,9 @@ namespace opengl3
 
             // Удаляем из списка
             navig_system.targets.Remove(navigTargetToDelete);
+            if (navig_system.model != null && navig_system.model.selected_target == navigTargetToDelete) navig_system.model.selected_target = null;
+            if (navigTargetToDelete.name != null && !navigTargetToDelete.create_model) GL1.remove_buff_gl_id(navigTargetToDelete.name);
+            navig_redraw_slices();
 
             // Удаляем узел из TreeView
             treeView_navig_targets.Nodes.Remove(treeView_navig_targets.SelectedNode);
@@ -11909,6 +12471,153 @@ namespace opengl3
             // (Опционально) выбрать первый узел, если есть
             if (treeView_navig_targets.Nodes.Count > 0)
                 treeView_navig_targets.SelectedNode = treeView_navig_targets.Nodes[0];
+        }
+
+        // ================= цели на срезах КТ: выбор, переход, правка мышью =================
+        CheckBox checkBox_navig_targets_all;
+        int navig_drag_ax = -1, navig_drag_handle = NavigModel.handle_none;
+        PointF navig_drag_prev;
+        ImageBox.FunctionalModeOption navig_drag_mode_saved = ImageBox.FunctionalModeOption.Everything;
+
+        /// <summary>подписать срезы КТ на мышь и добавить переключатель отображения целей</summary>
+        void navig_targets_ui_init()
+        {
+            var boxes = new[] { imageBox_navig_axial, imageBox_navig_sagital, imageBox_navig_coronal };
+            var axes = new[] { 2, 0, 1 };   // как в NavigModel: 2 - аксиальный, 0 - сагиттальный, 1 - фронтальный
+            for (int k = 0; k < 3; k++)
+            {
+                int ax = axes[k];
+                boxes[k].MouseDown += (s, e) => navig_slice_mouse_down((ImageBox)s, ax, e);
+                boxes[k].MouseMove += (s, e) => navig_slice_mouse_move((ImageBox)s, ax, e);
+                boxes[k].MouseUp += (s, e) => navig_slice_mouse_up((ImageBox)s, ax, e);
+                boxes[k].MouseDoubleClick += (s, e) => navig_slice_double_click((ImageBox)s, ax, e);
+            }
+
+            checkBox_navig_targets_all = new CheckBox { Text = "Все цели целиком", Location = new Point(6, 82), AutoSize = true };
+            checkBox_navig_targets_all.CheckedChanged += (s, e) =>
+            {
+                if (navig_system?.model == null) return;
+                navig_system.model.targets_show_all = checkBox_navig_targets_all.Checked;
+                navig_redraw_slices();
+            };
+            tabPage_navig_target.Controls.Add(checkBox_navig_targets_all);
+            var hint = new Label
+            {
+                Location = new Point(6, 104),
+                Size = new System.Drawing.Size(165, 74),
+                Font = new System.Drawing.Font(this.Font.FontFamily, 7.5f),
+                Text = "На срезах КТ (ЛКМ):\n● вход, ■ конец - тянуть;\nза тело цели - сдвиг целиком.\nДвойной клик - срезы в точку,\nCtrl - вход сюда, Shift - конец."
+            };
+            tabPage_navig_target.Controls.Add(hint);
+        }
+
+        void navig_redraw_slices()
+        {
+            if (navig_system?.model == null) return;
+            navig_system.model.redraw_navig_slices(navig_system.targets, ref imageBox_navig_axial, ref imageBox_navig_sagital, ref imageBox_navig_coronal);
+        }
+
+        /// <summary>пиксель картинки среза под курсором (с учётом масштаба и прокрутки ImageBox)</summary>
+        static PointF navig_view_point(ImageBox ib, MouseEventArgs e)
+        {
+            double zoom = ib.ZoomScale > 1e-6 ? ib.ZoomScale : 1;
+            return new PointF((float)(e.X / zoom + ib.HorizontalScrollBar.Value), (float)(e.Y / zoom + ib.VerticalScrollBar.Value));
+        }
+
+        bool navig_slices_ready()
+        {
+            var m = navig_system?.model;
+            return m != null && m.ctSliceFull != null && m.orig_model != null;
+        }
+
+        static void navig_set_scroll(ScrollBar sb, int v)
+        {
+            sb.Value = Math.Max(sb.Minimum, Math.Min(sb.Maximum, v));
+        }
+
+        /// <summary>срезы через точку модели, синхронно со скроллбарами</summary>
+        void navig_goto_point(Point3d_GL p)
+        {
+            if (!navig_slices_ready()) return;
+            var m = navig_system.model;
+            m.goto_model_point(p);
+            navig_set_scroll(vScrollBar_axial, m.ind_ct_image);
+            navig_set_scroll(vScrollBar_sagital, m.ind_ct_image_sagit);
+            navig_set_scroll(vScrollBar_coronal, m.ind_ct_image_coronal);
+        }
+
+        /// <summary>выбрать цель: она рисуется целиком с ручками, срезы проходят через её середину</summary>
+        void navig_select_target(NavigTarget t)
+        {
+            if (navig_system?.model == null) return;
+            navig_system.model.selected_target = t;
+            if (t != null && navig_slices_ready()) navig_goto_point((t.p1 + t.p2) / 2);
+            navig_redraw_slices();
+        }
+
+        void navig_slice_mouse_down(ImageBox ib, int ax, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left || !navig_slices_ready() || navig_system.model.selected_target == null) return;
+            var v = navig_view_point(ib, e);
+            int h = navig_system.model.target_hit(ax, v, 8 / Math.Max(ib.ZoomScale, 1e-3));
+            if (h == NavigModel.handle_none) return;
+            navig_drag_ax = ax;
+            navig_drag_handle = h;
+            navig_drag_prev = v;
+            // пока тянем цель, ImageBox не должен выделять область для увеличения
+            navig_drag_mode_saved = ib.FunctionalMode;
+            ib.FunctionalMode = ImageBox.FunctionalModeOption.Minimum;
+            ib.Cursor = Cursors.Hand;
+        }
+
+        void navig_slice_mouse_move(ImageBox ib, int ax, MouseEventArgs e)
+        {
+            if (!navig_slices_ready()) return;
+            var m = navig_system.model;
+            var v = navig_view_point(ib, e);
+            if (navig_drag_handle == NavigModel.handle_none || navig_drag_ax != ax)
+            {
+                if (m.selected_target != null)
+                {
+                    int h = m.target_hit(ax, v, 8 / Math.Max(ib.ZoomScale, 1e-3));
+                    ib.Cursor = h == NavigModel.handle_none ? Cursors.Default : Cursors.Hand;
+                }
+                return;
+            }
+            m.target_drag(ax, navig_drag_handle, v, navig_drag_prev);
+            navig_drag_prev = v;
+            navig_redraw_slices();
+        }
+
+        void navig_slice_mouse_up(ImageBox ib, int ax, MouseEventArgs e)
+        {
+            if (navig_drag_handle == NavigModel.handle_none || navig_drag_ax != ax) return;
+            navig_drag_handle = NavigModel.handle_none;
+            navig_drag_ax = -1;
+            ib.FunctionalMode = navig_drag_mode_saved;
+            ib.Cursor = Cursors.Default;
+            navig_target_changed(navig_system.model.selected_target);
+        }
+
+        void navig_slice_double_click(ImageBox ib, int ax, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left || !navig_slices_ready()) return;
+            var m = navig_system.model;
+            var p = m.view_point_to_model(ax, navig_view_point(ib, e));
+            var t = m.selected_target;
+            if (t != null && (ModifierKeys & Keys.Control) != 0) { t.set_entry_keep_tip(p); navig_target_changed(t); return; }
+            if (t != null && (ModifierKeys & Keys.Shift) != 0) { t.set_tip(p); navig_target_changed(t); return; }
+            navig_goto_point(p);
+            navig_redraw_slices();
+        }
+
+        /// <summary>после правки цели: 3d-цилиндр, таблица свойств, срезы</summary>
+        void navig_target_changed(NavigTarget t)
+        {
+            if (t == null) return;
+            t.update_model = true;
+            propertyGrid_navig_target.Refresh();
+            navig_redraw_slices();
         }
 
         // ================= маркер на КТ и тестовые цели =================

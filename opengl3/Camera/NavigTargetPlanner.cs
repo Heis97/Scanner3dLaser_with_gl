@@ -1,4 +1,4 @@
-using Emgu.CV;
+﻿using Emgu.CV;
 using System;
 using System.Globalization;
 
@@ -66,8 +66,10 @@ namespace opengl3
         /// план подхода. q_ref_deg - текущие углы робота (градусы); null - робот не подключён,
         /// тогда перебираются все конфигурации и берётся та, где суставы ближе к нулю.
         /// </summary>
+        /// <param name="pose_check">дополнительная проверка поз подхода и цели (углы, рад): null - подходит, иначе причина
+        /// (например, видимость маркеров - RobotPlacementPlanner.MakePoseChecker)</param>
         public static TargetPlan Plan(string name, Matrix<double> M_target_in_base, Matrix<double> M_tool_in_flange,
-            double[] q_ref_deg, double safe_mm, double depth_mm = 0)
+            double[] q_ref_deg, double safe_mm, double depth_mm = 0, Func<double[], string> pose_check = null)
         {
             var plan = new TargetPlan { name = name, M_target_in_base = M_target_in_base, safe_mm = safe_mm, depth_mm = depth_mm };
             if (M_target_in_base == null) { plan.error = "нет позы цели в базе робота (регистрация, маркер не виден или нет hand-eye)"; return plan; }
@@ -99,7 +101,7 @@ namespace opengl3
             TargetPlan best = null;
             foreach (var c in cands)
             {
-                var p = TryTheta(plan, c.theta_deg, c.turn, inv_tool, q_ref, true, out string err);
+                var p = TryTheta(plan, c.theta_deg, c.turn, inv_tool, q_ref, true, out string err, pose_check);
                 if (p != null) { best = p; break; }
                 last_err = err;
             }
@@ -112,7 +114,7 @@ namespace opengl3
                 if (Math.Abs(th - center) < 1e-9) continue;
                 var quick = TryTheta(plan, th, best.turn, inv_tool, q_ref, false, out string e1);
                 if (quick == null || quick.cost_deg >= best.cost_deg) continue;
-                var p = TryTheta(plan, th, best.turn, inv_tool, q_ref, true, out string e2);
+                var p = TryTheta(plan, th, best.turn, inv_tool, q_ref, true, out string e2, pose_check);
                 if (p != null) best = p;
             }
             return best;
@@ -124,7 +126,20 @@ namespace opengl3
             return M_target_in_base * RzTz(theta_deg, offset_mm) * inv_tool;
         }
 
-        static TargetPlan TryTheta(TargetPlan src, double theta, int turn, Matrix<double> inv_tool, double[] q_ref, bool check_line, out string err)
+        /// <summary>
+        /// то же со сдвигом кончика поперёк оси: dx, dy - по осям X, Y инструмента (после поворота theta), мм.
+        /// Ось сверления остаётся параллельной оси цели.
+        /// </summary>
+        public static Matrix<double> FlangeForXY(Matrix<double> M_target_in_base, Matrix<double> inv_tool, double theta_deg, double offset_mm, double dx, double dy)
+        {
+            var S = new Matrix<double>(4, 4);
+            S[0, 0] = 1; S[1, 1] = 1; S[2, 2] = 1; S[3, 3] = 1;
+            S[0, 3] = dx; S[1, 3] = dy;
+            return M_target_in_base * RzTz(theta_deg, offset_mm) * S * inv_tool;
+        }
+
+        static TargetPlan TryTheta(TargetPlan src, double theta, int turn, Matrix<double> inv_tool, double[] q_ref, bool check_line, out string err,
+            Func<double[], string> pose_check = null)
         {
             err = null;
             var M_app = FlangeFor(src.M_target_in_base, inv_tool, theta, -src.safe_mm);
@@ -152,6 +167,13 @@ namespace opengl3
                 }
                 q_prev = q;
                 M_tgt = M;
+            }
+
+            if (check_line && pose_check != null)
+            {
+                var w = pose_check(q_app);
+                if (w == null) w = pose_check(q_prev);
+                if (w != null) { err = w; return null; }
             }
 
             double cost = 0;
