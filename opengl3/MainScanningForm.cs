@@ -12581,10 +12581,51 @@ namespace opengl3
             navig_handeye_count();
         }
 
+        /// <summary>«x, y, z, A, B, C» (мм, рад; разделители , ; пробел, дробная часть - точка) или 16 чисел матрицы</summary>
+        Matrix<double> navig_parse_pose6(string text, out string err)
+        {
+            err = null;
+            var parts = (text ?? "").Split(new[] { ',', ';', ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            var v = new double[parts.Length];
+            for (int i = 0; i < parts.Length; i++)
+                if (!double.TryParse(parts[i], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v[i]))
+                { err = "не число «" + parts[i] + "» (дробная часть - через точку)"; return null; }
+            if (parts.Length == 16)
+            {
+                var M = new Matrix<double>(4, 4);
+                for (int i = 0; i < 16; i++) M[i / 4, i % 4] = v[i];
+                return M;
+            }
+            if (parts.Length != 6) { err = "нужно 6 чисел (x, y, z мм, A, B, C рад) или 16, а их " + parts.Length; return null; }
+            return new RobotFrame(new PositionRob(new Point3d_GL(v[0], v[1], v[2]), new Point3d_GL(v[3], v[4], v[5])), 0, 0, 0, navig_system.robot.robotType).getMatrix();
+        }
+
+        /// <summary>предполагаемая матрица маркера (фланец в системе маркера) - из CAD сверлильного блока</summary>
+        void navig_handeye_prop_from_cad()
+        {
+            var ns = navig_system;
+            var dt = ns?.robot?.drill_tool;
+            if (dt == null) { Console.WriteLine("Матрица из CAD: модель инструмента не загружена (models\\drill_tool)"); return; }
+            int ti = ns.robot_marker_tool;
+            double[][] pts = null;
+            if (ti >= 0 && System.IO.File.Exists(navig_tools_json)) pts = CtMarkerFinder.LoadToolPoints(navig_tools_json, ns.tools[ti].ext_ind);
+            var M = dt.FlangeInMarkerFromCad(pts, out string rep);
+            if (M == null) { Console.WriteLine("Матрица из CAD: " + rep); return; }
+            var f = new RobotFrame(M, ns.robot.robotType);
+            var ci = System.Globalization.CultureInfo.InvariantCulture;
+            textBox_navig_marker_prop_matrix.Text = string.Format(ci, "{0:0.##}, {1:0.##}, {2:0.##}, {3:0.####}, {4:0.####}, {5:0.####}", f.X, f.Y, f.Z, f.A, f.B, f.C);
+            Console.WriteLine("Матрица из CAD (фланец в системе маркера T" + ns.tools[ti].ext_ind + "): " + textBox_navig_marker_prop_matrix.Text + "; " + rep +
+                ". Дальше - «Генерация точек для калибровки»");
+        }
+
         void navig_handeye_ui_init()
         {
             if (num_robot_marker_ind != null) return;
             var tab = tabPage_robot_calibr;
+            var bc = new System.Windows.Forms.Button { Text = "из CAD", Location = new Point(556, 456), Size = new System.Drawing.Size(90, 27) };
+            new System.Windows.Forms.ToolTip().SetToolTip(bc, "Фланец в системе маркера по CAD сверлильного блока (нужны models\\drill_tool и tools_navig.json)");
+            bc.Click += (s, e) => navig_handeye_prop_from_cad();
+            tab.Controls.Add(bc);
             tab.Controls.Add(new System.Windows.Forms.Label { Text = "Маркер на фланце: T", Location = new Point(340, 372), Size = new System.Drawing.Size(130, 20) });
             num_robot_marker_ind = new System.Windows.Forms.NumericUpDown { Location = new Point(470, 369), Size = new System.Drawing.Size(50, 22), Minimum = 0, Maximum = 31, Value = Math.Max(0, robot_marker_ext_ind) };
             num_robot_marker_ind.ValueChanged += (s, e) => navig_robot_marker_apply((int)num_robot_marker_ind.Value, true);
@@ -13520,6 +13561,14 @@ namespace opengl3
             if (navig_system.robot.current_robot_turn < 0) return;
             var cur_pos = new PositionRob(textBox_navig_robot_send_position.Text);
             var correct_solve = RobotFrame.comp_inv_kinem_priv_rc5_real(cur_pos, navig_system.robot.current_robot_turn);
+            if (correct_solve == null) { Console.WriteLine("Отправить позицию: недостижима в текущей конфигурации"); return; }
+            var q_now = navig_system.robot.get_actual_pose_deg();
+            if (q_now != null)
+            {
+                var q_now_rad = new double[6];
+                for (int i = 0; i < 6; i++) q_now_rad[i] = q_now[i] * Math.PI / 180;
+                correct_solve = NavigRobotClient.unwrap_near(correct_solve, q_now_rad);   // без лишнего оборота сустава
+            }
             textBox_navig_robot_send_pos.Text = NavigRobotClient.pose_to_str(correct_solve,true);
 
             navig_system.robot.send_navig_robot(" pose " + textBox_navig_robot_send_pos.Text);
@@ -13721,7 +13770,8 @@ namespace opengl3
             var qs_str = textBox_navig_robot_send_pos.Text;
             var qs = NavigRobotClient.parse_pose(qs_str);
             if(qs == null) return;
-            var prop_matrix = new RobotFrame( new PositionRob( textBox_navig_marker_prop_matrix.Text, ','),0,0,0, navig_system.robot.robotType).getMatrix();
+            var prop_matrix = navig_parse_pose6(textBox_navig_marker_prop_matrix.Text, out string perr);
+            if (prop_matrix == null) { Console.WriteLine("Генерация поз: предполагаемая матрица маркера - " + perr); return; }
             // поза маркера на фланце - от инструмента robot_marker (раньше - фиксированный индекс 1, это маркер КТ)
             int mi = navig_system.robot_marker_tool >= 0 ? navig_system.robot_marker_tool : index_rob_marker;
             if (!navig_system.tools[mi].visible || navig_system.tools[mi].matrix_frame == null) { Console.WriteLine("Генерация поз: маркер на фланце (T" + navig_system.tools[mi].ext_ind + ") не виден"); return; }

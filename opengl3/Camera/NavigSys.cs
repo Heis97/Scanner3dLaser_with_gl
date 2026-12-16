@@ -1651,6 +1651,8 @@ namespace opengl3
 
             var m_prev = UtilMatr.eye_matr(4);
 
+            var q_start = new double[6];
+            for (int k = 0; k < 6; k++) q_start[k] = qs[k] * Math.PI / 180;
             for (int i = 0; i < gen_Ms_frames_in_world.Length; i++)
             {
                 gen_Ms_flange_in_base[i] = prop_M_world_in_base * gen_Ms_frames_in_world[i] * prop_M_flange_in_marker;
@@ -1660,6 +1662,9 @@ namespace opengl3
 
 
                 var pose = RobotFrame.comp_inv_kinem_priv_rc5_real(new RobotFrame(gen_Ms_flange_in_base[i], robotType).frame, cur_turn);
+                // обратная кинематика даёт углы с точностью до 360 град: берём ближайшие к стартовой позе,
+                // иначе сустав (чаще 6-й около 0) крутится на целый оборот
+                if (pose != null) pose = unwrap_near(pose, q_start);
                 poses_str[i] = pose == null ? null : pose_to_str(pose, true);   // недостижимая поза - пропускается
             }
 
@@ -1711,6 +1716,19 @@ namespace opengl3
 
             return pose_str;
         }
+        /// <summary>углы q (рад), сдвинутые на целые обороты к ближайшим от q_ref (рад)</summary>
+        public static double[] unwrap_near(double[] q, double[] q_ref)
+        {
+            if (q == null || q_ref == null) return q;
+            var r = (double[])q.Clone();
+            for (int i = 0; i < r.Length && i < q_ref.Length; i++)
+            {
+                while (r[i] - q_ref[i] > Math.PI) r[i] -= 2 * Math.PI;
+                while (r[i] - q_ref[i] < -Math.PI) r[i] += 2 * Math.PI;
+            }
+            return r;
+        }
+
         public static string pose_to_str(double[] pose, bool rad = true)
         {
             var pose_str = "";

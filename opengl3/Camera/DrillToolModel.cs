@@ -34,6 +34,8 @@ namespace opengl3
         public double feed_pos_at_laser_mm = 0;
         /// <summary>система CAD во фланце; null - не привязан</summary>
         public Matrix<double> M_cad_in_flange;
+        /// <summary>фланец робота в системе CAD (центр посадочной поверхности, Z - от робота к инструменту); null - нет в json</summary>
+        public Matrix<double> M_flange_in_cad;
         public string attach_info = "не привязан";
 
         string stl_static = "static.stl", stl_moving = "moving.stl", stl_bit = "bit.stl";
@@ -81,12 +83,24 @@ namespace opengl3
                 if (j["sphere_radius"] != null) sphere_radius = (double)j["sphere_radius"];
                 if (j["feed_pos_in_cad_mm"] != null) feed_pos_in_cad_mm = (double)j["feed_pos_in_cad_mm"];
                 if (j["feed_pos_at_laser_mm"] != null) feed_pos_at_laser_mm = (double)j["feed_pos_at_laser_mm"];
+                var fc = Arr(j["flange_in_cad"]);
+                if (fc != null && fc.Length == 16)
+                {
+                    M_flange_in_cad = new Matrix<double>(4, 4);
+                    for (int i = 0; i < 16; i++) M_flange_in_cad[i / 4, i % 4] = fc[i];
+                }
                 var cf = Arr(j["cad_in_flange"]);
                 if (cf != null && cf.Length == 16)
                 {
                     M_cad_in_flange = new Matrix<double>(4, 4);
                     for (int i = 0; i < 16; i++) M_cad_in_flange[i / 4, i % 4] = cf[i];
                     attach_info = "привязка из drill_tool.json";
+                }
+                if (M_cad_in_flange == null && M_flange_in_cad != null)
+                {
+                    // без привязки по маркеру - по посадке на фланец из CAD (поворот вокруг оси фланца - по оси сверла из лазерной калибровки)
+                    M_cad_in_flange = UtilOpenCV.inv(M_flange_in_cad);
+                    attach_info = "по фланцу из CAD (flange_in_cad)";
                 }
                 v_static = ReadStlVertices(Path.Combine(Dir, stl_static));
                 v_moving = ReadStlVertices(Path.Combine(Dir, stl_moving));
@@ -136,6 +150,42 @@ namespace opengl3
             bool ok = AttachByMarkerImpl(M_flange_in_marker, marker_pts, out report);
             if (!ok && M_cad_in_flange == null) attach_info = "не привязан: " + report;
             return ok;
+        }
+
+        /// <summary>
+        /// предполагаемая матрица «фланец в системе маркера» для генерации поз hand-eye - из CAD, без калибровки:
+        /// сферы маркера в CAD совмещаются с точками маркера фланца из tools_navig.json, фланец - flange_in_cad
+        /// </summary>
+        public Matrix<double> FlangeInMarkerFromCad(double[][] marker_pts, out string report)
+        {
+            if (M_flange_in_cad == null) { report = "в drill_tool.json нет flange_in_cad"; return null; }
+            var cad_in_marker = CadInMarker(marker_pts, out report, out double rms);
+            if (cad_in_marker == null) return null;
+            report = "по CAD: СКО совмещения сфер CAD и маркера " + Math.Round(rms, 2) + " мм";
+            return cad_in_marker * M_flange_in_cad;
+        }
+
+        /// <summary>система CAD в системе маркера (совмещение сфер CAD с точками маркера); null - не совпали</summary>
+        Matrix<double> CadInMarker(double[][] marker_pts, out string report, out double rms)
+        {
+            report = null; rms = -1;
+            if (spheres_cad == null || spheres_cad.Length < 3) { report = "в drill_tool.json нет сфер маркера"; return null; }
+            if (marker_pts == null || marker_pts.Length < 3) { report = "нет точек маркера на фланце (нет tools_navig.json рядом с программой или в нём нет инструмента маркера фланца)"; return null; }
+            var sph = new List<CtMarkerFinder.Sphere>();
+            foreach (var c in spheres_cad) sph.Add(new CtMarkerFinder.Sphere { center = new Point3d_GL(c[0], c[1], c[2]), radius = sphere_radius });
+            double tol = CtMarkerFinder.MatchTolMm;
+            CtMarkerFinder.MatchTolMm = Math.Max(tol, 3.0);
+            CtMarkerFinder.Result res;
+            try { res = CtMarkerFinder.MatchSpheres(sph, marker_pts); }
+            finally { CtMarkerFinder.MatchTolMm = tol; }
+            if (res.error != null || res.marker_in_model == null)
+            {
+                report = "сферы CAD (" + spheres_cad.Length + " шт) не совпали с точками маркера фланца из tools_navig.json (" + marker_pts.Length + " шт): " + res.error +
+                    ". Маркер на фланце - не тот, что в CAD?";
+                return null;
+            }
+            rms = res.rms_mm;
+            return UtilOpenCV.inv(res.marker_in_model);
         }
 
         bool AttachByMarkerImpl(Matrix<double> M_flange_in_marker, double[][] marker_pts, out string report)
