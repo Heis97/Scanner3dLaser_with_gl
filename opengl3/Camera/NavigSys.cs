@@ -1660,11 +1660,11 @@ namespace opengl3
 
 
                 var pose = RobotFrame.comp_inv_kinem_priv_rc5_real(new RobotFrame(gen_Ms_flange_in_base[i], robotType).frame, cur_turn);
-                poses_str[i] = pose_to_str(pose, true);
+                poses_str[i] = pose == null ? null : pose_to_str(pose, true);   // недостижимая поза - пропускается
             }
 
 
-            return poses_str;
+            return poses_str.Where(p => p != null).ToArray();
         }
 
         public void get_prop_pos(double[] qs, Matrix<double> marker_frame, Matrix<double> M_flange_in_marker = null)

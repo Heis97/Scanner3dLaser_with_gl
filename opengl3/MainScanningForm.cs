@@ -12546,6 +12546,86 @@ namespace opengl3
         double[] test_rob_pos1 = new double[] { 28.0, -75.0, 120.0, -30.0, 30.0, 0.0 };
         /// <summary>Ind маркера на фланце робота в tools_navig.json (NavigSysVision); -1 - живая база не используется</summary>
         int robot_marker_ext_ind = 3;
+        const string robot_marker_ind_file = "robot_marker_ind.txt";
+        readonly Dictionary<NavigTool, int> navig_tool_ext_orig = new Dictionary<NavigTool, int>();
+        System.Windows.Forms.NumericUpDown num_robot_marker_ind;
+        System.Windows.Forms.Label label_handeye_poses;
+
+        /// <summary>
+        /// маркер на фланце = инструмент NavigSysVision с номером ind (T1, T3 ...). Инструмент этой программы, которому
+        /// был назначен тот же номер (например указатель T1), отключается, чтобы не прыгал вместе с роботом.
+        /// </summary>
+        void navig_robot_marker_apply(int ind, bool user)
+        {
+            var ns = navig_system;
+            if (ns?.tools == null || ns.robot_marker_tool < 0 || ns.robot_marker_tool >= ns.tools.Length) return;
+            var rt = ns.tools[ns.robot_marker_tool];
+            var off = new List<string>();
+            for (int i = 0; i < ns.tools.Length; i++)
+            {
+                var t = ns.tools[i];
+                if (t == rt) continue;
+                if (!navig_tool_ext_orig.ContainsKey(t)) navig_tool_ext_orig[t] = t.ext_ind;
+                int orig = navig_tool_ext_orig[t];
+                t.ext_ind = orig == ind ? -1 : orig;
+                if (orig == ind) { t.visible = false; off.Add(t.name_3d_model); }
+            }
+            int prev = rt.ext_ind;
+            rt.ext_ind = ind;
+            robot_marker_ext_ind = ind;
+            if (!user) { if (off.Count > 0) Console.WriteLine("Маркер на фланце T" + ind + ": отключён инструмент " + string.Join(", ", off)); return; }
+            try { System.IO.File.WriteAllText(robot_marker_ind_file, ind.ToString()); } catch (Exception) { }
+            ns.live_base?.Reset();
+            Console.WriteLine("Маркер на фланце: T" + ind + (off.Count > 0 ? " (отключён " + string.Join(", ", off) + ")" : "") +
+                (prev != ind ? ". Hand-eye прежнего маркера к нему не подходит - сделайте калибровку заново" : ""));
+            navig_handeye_count();
+        }
+
+        void navig_handeye_ui_init()
+        {
+            if (num_robot_marker_ind != null) return;
+            var tab = tabPage_robot_calibr;
+            tab.Controls.Add(new System.Windows.Forms.Label { Text = "Маркер на фланце: T", Location = new Point(340, 372), Size = new System.Drawing.Size(130, 20) });
+            num_robot_marker_ind = new System.Windows.Forms.NumericUpDown { Location = new Point(470, 369), Size = new System.Drawing.Size(50, 22), Minimum = 0, Maximum = 31, Value = Math.Max(0, robot_marker_ext_ind) };
+            num_robot_marker_ind.ValueChanged += (s, e) => navig_robot_marker_apply((int)num_robot_marker_ind.Value, true);
+            tab.Controls.Add(num_robot_marker_ind);
+            var b = new System.Windows.Forms.Button { Text = "Новая калибровка", Location = new Point(530, 366), Size = new System.Drawing.Size(150, 27) };
+            new System.Windows.Forms.ToolTip().SetToolTip(b, "Убрать сохранённые позы прошлой калибровки (переносятся в подпапку old_...)");
+            b.Click += (s, e) => navig_handeye_clear();
+            tab.Controls.Add(b);
+            label_handeye_poses = new System.Windows.Forms.Label { Location = new Point(340, 398), Size = new System.Drawing.Size(380, 20) };
+            tab.Controls.Add(label_handeye_poses);
+            navig_handeye_count();
+        }
+
+        int navig_handeye_count()
+        {
+            int n = 0;
+            try { if (System.IO.Directory.Exists(path_flange_robot_navig)) n = System.IO.Directory.GetFiles(path_flange_robot_navig).Length; } catch (Exception) { }
+            if (label_handeye_poses != null) label_handeye_poses.Text = "Поз для hand-eye: " + n + " (нужно 10-20, разные повороты)";
+            return n;
+        }
+
+        /// <summary>убрать позы прошлой калибровки: «Вычислить матрицу» берёт все файлы папки</summary>
+        void navig_handeye_clear()
+        {
+            try
+            {
+                if (System.IO.Directory.Exists(path_flange_robot_navig))
+                {
+                    var files = System.IO.Directory.GetFiles(path_flange_robot_navig);
+                    if (files.Length > 0)
+                    {
+                        var old = System.IO.Path.Combine(path_flange_robot_navig, "old_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+                        System.IO.Directory.CreateDirectory(old);
+                        foreach (var f in files) System.IO.File.Move(f, System.IO.Path.Combine(old, System.IO.Path.GetFileName(f)));
+                        Console.WriteLine("hand-eye: " + files.Length + " поз прошлой калибровки перенесены в " + old);
+                    }
+                }
+            }
+            catch (Exception ex) { Console.WriteLine("hand-eye: не удалось убрать старые позы: " + ex.Message); }
+            navig_handeye_count();
+        }
         System.Windows.Forms.Button[] buttons_prop_poses_navig_robot;
         /// <summary>
         /// Инструменты NavigSysVision, для которых здесь нет своего (по ext_ind): оси и сферы маркера в 3d.
@@ -12618,6 +12698,13 @@ namespace opengl3
                 );*/
 
             var tools = new List<NavigTool>();
+            // какой инструмент NavigSysVision стоит на фланце - выбирается на вкладке робота, хранится в файле
+            try
+            {
+                if (System.IO.File.Exists(robot_marker_ind_file) && int.TryParse(System.IO.File.ReadAllText(robot_marker_ind_file).Trim(), out int rmi) && rmi >= 0)
+                    robot_marker_ext_ind = rmi;
+            }
+            catch (Exception) { }
 
             navig_tool1.ext_ind = 1;
             navig_tool2.ext_ind = 0;   // ct_marker = инструмент 0 в tools_navig.json (его сферы ищутся на КТ)
@@ -12637,6 +12724,7 @@ namespace opengl3
             navig_system = new NavigSys();
             navig_system.tools = tools.ToArray();
             navig_system.robot_marker_tool = robot_tool_index;
+            navig_robot_marker_apply(robot_marker_ext_ind, false);   // другой инструмент с тем же номером - отключить
             navig_system.robot = new NavigRobotClient();
             navig_system.robot.robotType = RobotFrame.RobotType.RC5;
             navig_system.robot.live_base = navig_system.live_base;   // история поз робота пишется в живую базу
@@ -12647,6 +12735,7 @@ namespace opengl3
 
             navig_system.robot.label_navig_robot_status_pose = label_navig_robot_status_pose;
             navig_system.robot.label_status = label_navig_robot_status;
+            navig_handeye_ui_init();
             if (button_navig_laser_calib == null)
             {
                 button_navig_laser_calib = new System.Windows.Forms.Button { Text = "Калибровка TCP лазером...", Location = new Point(560, 6), Size = new System.Drawing.Size(220, 33) };
@@ -13537,7 +13626,8 @@ namespace opengl3
             else Console.WriteLine("hand-eye: робот не присылает углы потоком - неподвижность не проверена");
             Directory.CreateDirectory(path_flange_robot_navig);
             Settings_loader.save_file(Path.Combine(path_flange_robot_navig,  label_navig_robot_status_pose.Text + ".txt"), new object[] { tool.matrix_frame });
-            Console.WriteLine("hand-eye: сохранена поза " + label_navig_robot_status_pose.Text);
+            Console.WriteLine("hand-eye: сохранена поза " + label_navig_robot_status_pose.Text + " (маркер T" + tool.ext_ind + ")");
+            navig_handeye_count();
             // UtilOpenCV.saveImage(mat_global[0], mat_global[1], mat_global[2], label_navig_robot_status_pose.Text + ".png", textBox_navig_robot_photo_folder.Text);
         }
 
@@ -13632,7 +13722,11 @@ namespace opengl3
             var qs = NavigRobotClient.parse_pose(qs_str);
             if(qs == null) return;
             var prop_matrix = new RobotFrame( new PositionRob( textBox_navig_marker_prop_matrix.Text, ','),0,0,0, navig_system.robot.robotType).getMatrix();
-            var poses = navig_system.robot.gen_poses_for_cal(qs, navig_system.tools[index_rob_marker].matrix_frame, prop_matrix);
+            // поза маркера на фланце - от инструмента robot_marker (раньше - фиксированный индекс 1, это маркер КТ)
+            int mi = navig_system.robot_marker_tool >= 0 ? navig_system.robot_marker_tool : index_rob_marker;
+            if (!navig_system.tools[mi].visible || navig_system.tools[mi].matrix_frame == null) { Console.WriteLine("Генерация поз: маркер на фланце (T" + navig_system.tools[mi].ext_ind + ") не виден"); return; }
+            var poses = navig_system.robot.gen_poses_for_cal(qs, navig_system.tools[mi].matrix_frame, prop_matrix);
+            if (poses == null) { Console.WriteLine("Генерация поз: не определена конфигурация робота"); return; }
 
             var x_but_slide = 6;
             var y_but_slide = 436;
