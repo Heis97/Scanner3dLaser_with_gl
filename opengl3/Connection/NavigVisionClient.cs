@@ -20,8 +20,21 @@ namespace opengl3
         readonly object _lock = new object();
         readonly Dictionary<int, ExtPose> _poses = new Dictionary<int, ExtPose>();
 
+        /// <summary>момент последнего приёма (Stopwatch), 0 - ещё ничего; число принятых строк поз</summary>
+        public long LastRxTicks;
+        public long LinesReceived;
+
+        /// <summary>сколько секунд нет данных; -1 - данных не было с подключения</summary>
+        public double RxAgeS()
+        {
+            long t = System.Threading.Interlocked.Read(ref LastRxTicks);
+            if (t == 0) return -1;
+            return (System.Diagnostics.Stopwatch.GetTimestamp() - t) / (double)System.Diagnostics.Stopwatch.Frequency;
+        }
+
         protected override void OnMessageReceived(string chunk)
         {
+            System.Threading.Interlocked.Exchange(ref LastRxTicks, System.Diagnostics.Stopwatch.GetTimestamp());
             _buf.Append(chunk);
             var all = _buf.ToString();
             int k = all.LastIndexOf('\n');
@@ -40,6 +53,7 @@ namespace opengl3
             var ci = CultureInfo.InvariantCulture;
             if (!long.TryParse(p[1], out long frame) || !int.TryParse(p[2], out int ind)) return;
 
+            System.Threading.Interlocked.Increment(ref LinesReceived);
             var pose = new ExtPose { Frame = frame, Ind = ind, Visible = p[3] == "1", Time = DateTime.UtcNow, Ticks = System.Diagnostics.Stopwatch.GetTimestamp() };
             if (pose.Visible)
             {

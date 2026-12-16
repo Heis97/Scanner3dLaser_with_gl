@@ -8820,6 +8820,7 @@ namespace opengl3
 
 
             load_navig_sys_3cam();
+            navig_vision_ui_init();
             navig_exec_build_ui();
             navig_targets_ui_init();
             navig_surf_build_ui();
@@ -10942,6 +10943,7 @@ namespace opengl3
 
         private void timer_navig_processing_Tick(object sender, EventArgs e)
         {
+            navig_vision_watch();
             if (navig_vision?.IsConnected == true)
             {
                 navig_system.navigation_processing_set_scene_external(navig_vision);
@@ -12462,13 +12464,80 @@ namespace opengl3
         }
         #endregion
         NavigVisionClient navig_vision;
+        // ---------- подключение к NavigSysVision (адрес - в поле под кнопкой, сохраняется в navig_vision_host.txt) ----------
+        System.Windows.Forms.TextBox textBox_navig_vision_host;
+        System.Windows.Forms.Label label_navig_vision_status;
+        const string navig_vision_host_file = "navig_vision_host.txt";
+        bool navig_vision_connecting;
+        string navig_vision_endpoint = "";
+
+        void navig_vision_ui_init()
+        {
+            string host = "10.10.10.120:62000";
+            try { if (System.IO.File.Exists(navig_vision_host_file)) { var t = System.IO.File.ReadAllText(navig_vision_host_file).Trim(); if (t != "") host = t; } }
+            catch (Exception) { }
+            var tab = but_con_navig_sys.Parent;
+            textBox_navig_vision_host = new System.Windows.Forms.TextBox { Text = host, Location = new Point(but_con_navig_sys.Left, but_con_navig_sys.Bottom + 4), Size = new System.Drawing.Size(116, 22) };
+            new System.Windows.Forms.ToolTip().SetToolTip(textBox_navig_vision_host, "Адрес ПК с NavigSysVision: ip:порт (на этом же ПК - 127.0.0.1:62000)");
+            label_navig_vision_status = new System.Windows.Forms.Label { Location = new Point(but_con_navig_sys.Left, but_con_navig_sys.Bottom + 28), Size = new System.Drawing.Size(118, 56), Font = new System.Drawing.Font("Microsoft Sans Serif", 7.5F), Text = "навигация: не подключена" };
+            tab.Controls.Add(textBox_navig_vision_host);
+            tab.Controls.Add(label_navig_vision_status);
+        }
+
+        void navig_vision_status(string text)
+        {
+            if (label_navig_vision_status == null) { Console.WriteLine("Навигация: " + text); return; }
+            if (label_navig_vision_status.InvokeRequired) { try { label_navig_vision_status.BeginInvoke((Action)(() => navig_vision_status(text))); } catch (Exception) { } return; }
+            if (label_navig_vision_status.Text != text) { label_navig_vision_status.Text = text; Console.WriteLine("Навигация: " + text.Replace("\n", " ")); }
+        }
+
+        static bool navig_parse_endpoint(string text, int def_port, out string host, out int port)
+        {
+            host = null; port = def_port;
+            var t = (text ?? "").Trim();
+            if (t == "") return false;
+            int k = t.LastIndexOf(':');
+            if (k > 0) { if (!int.TryParse(t.Substring(k + 1), out port) || port <= 0 || port > 65535) return false; t = t.Substring(0, k).Trim(); }
+            host = t;
+            return host.Length > 0;
+        }
+
         private async void but_con_navig_sys_Click(object sender, EventArgs e)
         {
-            navig_vision = new NavigVisionClient();
-            navig_vision.Disconnected += () => Console.WriteLine("NavigSysVision отключился");
-            try { await navig_vision.ConnectAsync("10.10.10.120", 62000); }//192.168.10.10  //127.0.0.1
-            catch (Exception ex) { Console.WriteLine("Нет связи с NavigSysVision: " + ex.Message); return; }
+            if (navig_vision_connecting) return;
+            string text = textBox_navig_vision_host?.Text ?? "10.10.10.120:62000";
+            if (!navig_parse_endpoint(text, 62000, out string host, out int port)) { navig_vision_status("неверный адрес: " + text + "\n(ip:порт)"); return; }
+            try { System.IO.File.WriteAllText(navig_vision_host_file, text.Trim()); } catch (Exception) { }
+            // повторное нажатие - переподключение
+            var old = navig_vision;
+            if (old != null) { try { await old.DisconnectAsync(); } catch (Exception) { } }
+            var nv = new NavigVisionClient();
+            nv.Disconnected += () => { if (ReferenceEquals(navig_vision, nv)) navig_vision_status("отключилась (" + host + ")"); };
+            navig_vision_endpoint = host + ":" + port;
+            navig_vision_connecting = true;
+            navig_vision_status("подключение к " + navig_vision_endpoint + "...");
+            try { await nv.ConnectAsync(host, port); }
+            catch (Exception ex)
+            {
+                navig_vision_status("нет связи с " + navig_vision_endpoint + ": " + ex.Message);
+                return;
+            }
+            finally { navig_vision_connecting = false; }
+            navig_vision = nv;
+            navig_vision_status("подключено к " + navig_vision_endpoint + ", ждём данные");
             timer_navig_processing.Start();
+        }
+
+        /// <summary>в таймере обработки: идут ли данные от NavigSysVision</summary>
+        void navig_vision_watch()
+        {
+            var nv = navig_vision;
+            if (nv == null || navig_vision_connecting) return;
+            if (!nv.IsConnected) return;    // сообщение уже показано (отключилась)
+            double age = nv.RxAgeS();
+            if (age < 0) navig_vision_status(navig_vision_endpoint + ": подключено, данных нет -\nзапущена ли обработка камер на ПК навигации?");
+            else if (age > 1.0) navig_vision_status(navig_vision_endpoint + ": данных нет " + Math.Round(age) + " с");
+            else navig_vision_status(navig_vision_endpoint + ": данные идут");
         }
 
         Matrix<double> model_frame_matrix = UtilMatr.eye_matr(4);
