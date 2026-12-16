@@ -12537,10 +12537,10 @@ namespace opengl3
         }
 
         /// <summary>обратное: точка картинки -> пиксель экрана ImageBox</summary>
-        static PointF navig_screen_point(ImageBox ib, PointF v)
+        static System.Drawing.PointF navig_screen_point(ImageBox ib, PointF v)
         {
             double zoom = ib.ZoomScale > 1e-6 ? ib.ZoomScale : 1;
-            return new PointF((float)((v.X + 0.5 - ib.HorizontalScrollBar.Value) * zoom), (float)((v.Y + 0.5 - ib.VerticalScrollBar.Value) * zoom));
+            return new System.Drawing.PointF((float)((v.X + 0.5 - ib.HorizontalScrollBar.Value) * zoom), (float)((v.Y + 0.5 - ib.VerticalScrollBar.Value) * zoom));
         }
 
         /// <summary>перекрестие и цели поверх картинки: в экранных пикселях, без системы координат, которую ставит ImageBox</summary>

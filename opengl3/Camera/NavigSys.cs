@@ -316,7 +316,7 @@ namespace opengl3
             return System.Drawing.Color.FromArgb(alpha, r, g, b);
         }
 
-        static void draw_label(System.Drawing.Graphics g, string text, PointF p, float size, System.Drawing.Color color)
+        static void draw_label(System.Drawing.Graphics g, string text, System.Drawing.PointF p, float size, System.Drawing.Color color)
         {
             if (string.IsNullOrEmpty(text)) return;
             using (var f = new System.Drawing.Font("Segoe UI", size, System.Drawing.FontStyle.Bold))
@@ -334,7 +334,7 @@ namespace opengl3
         /// рисует перекрестие срезов и цели на Graphics ImageBox. to_screen - точка картинки среза (как её видит пользователь,
         /// центр пикселя i - координата i) в пиксели экрана; zoom - экранных пикселей на пиксель картинки
         /// </summary>
-        public void paint_overlay(System.Drawing.Graphics g, int ax, Func<PointF, PointF> to_screen, double zoom, List<NavigTarget> targets)
+        public void paint_overlay(System.Drawing.Graphics g, int ax, Func<PointF, System.Drawing.PointF> to_screen, double zoom, List<NavigTarget> targets)
         {
             if (ctSliceFull == null || orig_model == null) return;
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
@@ -372,7 +372,7 @@ namespace opengl3
                 paint_target_projection(g, selected_target, ax, to_screen, zoom, true);
         }
 
-        void paint_target_projection(System.Drawing.Graphics g, NavigTarget t, int ax, Func<PointF, PointF> to_screen, double zoom, bool selected)
+        void paint_target_projection(System.Drawing.Graphics g, NavigTarget t, int ax, Func<PointF, System.Drawing.PointF> to_screen, double zoom, bool selected)
         {
             var i1 = model_to_idx(t.p1);
             var i2 = model_to_idx(t.p2);
@@ -392,14 +392,14 @@ namespace opengl3
                 else
                 {
                     float nx = -dy / len * r, ny = dx / len * r;
-                    var poly = new[] { new PointF(a.X + nx, a.Y + ny), new PointF(b.X + nx, b.Y + ny), new PointF(b.X - nx, b.Y - ny), new PointF(a.X - nx, a.Y - ny) };
+                    var poly = new[] { new System.Drawing.PointF(a.X + nx, a.Y + ny), new System.Drawing.PointF(b.X + nx, b.Y + ny), new System.Drawing.PointF(b.X - nx, b.Y - ny), new System.Drawing.PointF(a.X - nx, a.Y - ny) };
                     g.FillPolygon(fill, poly);
                     g.DrawPolygon(pen, poly);
                 }
             }
             if (!selected)
             {
-                draw_label(g, t.name, new PointF(a.X + 4, a.Y - 16), 7.5f, gdi_color(t));
+                draw_label(g, t.name, new System.Drawing.PointF(a.X + 4, a.Y - 16), 7.5f, gdi_color(t));
                 return;
             }
 
@@ -423,7 +423,7 @@ namespace opengl3
                 double s = (dc - d1) / (d2 - d1);
                 if (s >= 0 && s <= 1)
                 {
-                    var c = new PointF(a.X + (float)s * dx, a.Y + (float)s * dy);
+                    var c = new System.Drawing.PointF(a.X + (float)s * dx, a.Y + (float)s * dy);
                     using (var pr = new System.Drawing.Pen(System.Drawing.Color.Red, 1.5f))
                     {
                         g.DrawLine(pr, c.X - 4, c.Y - 4, c.X + 4, c.Y + 4);
@@ -442,11 +442,11 @@ namespace opengl3
             }
             // подпись: имя и длина
             var ci = System.Globalization.CultureInfo.InvariantCulture;
-            draw_label(g, t.name + "  L " + t.l.ToString("0.#", ci) + "  D " + t.d.ToString("0.#", ci), new PointF(a.X + 9, a.Y - 20), 8.5f, System.Drawing.Color.White);
+            draw_label(g, t.name + "  L " + t.l.ToString("0.#", ci) + "  D " + t.d.ToString("0.#", ci), new System.Drawing.PointF(a.X + 9, a.Y - 20), 8.5f, System.Drawing.Color.White);
         }
 
         /// <summary>часть цели в текущем срезе (в пределах радиуса + допуск): полупрозрачная полоса толщиной D с подписью</summary>
-        void paint_target_cut(System.Drawing.Graphics g, NavigTarget t, int ax, Func<PointF, PointF> to_screen, double zoom)
+        void paint_target_cut(System.Drawing.Graphics g, NavigTarget t, int ax, Func<PointF, System.Drawing.PointF> to_screen, double zoom)
         {
             var i1 = model_to_idx(t.p1);
             var i2 = model_to_idx(t.p2);
@@ -468,14 +468,14 @@ namespace opengl3
             }
             var a = to_screen(idx_to_view(ax, i1));
             var b = to_screen(idx_to_view(ax, i2));
-            var q0 = new PointF(a.X + (float)s0 * (b.X - a.X), a.Y + (float)s0 * (b.Y - a.Y));
-            var q1 = new PointF(a.X + (float)s1 * (b.X - a.X), a.Y + (float)s1 * (b.Y - a.Y));
+            var q0 = new System.Drawing.PointF(a.X + (float)s0 * (b.X - a.X), a.Y + (float)s0 * (b.Y - a.Y));
+            var q1 = new System.Drawing.PointF(a.X + (float)s1 * (b.X - a.X), a.Y + (float)s1 * (b.Y - a.Y));
             float w = (float)Math.Max(2, t.d / ctSliceFull.pix_xy * zoom);
             using (var pen = new System.Drawing.Pen(gdi_color(t, 150), w) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round })
                 g.DrawLine(pen, q0, q1);
             using (var po = new System.Drawing.Pen(gdi_color(t, 255), 1f))
                 g.DrawLine(po, q0, q1);
-            draw_label(g, t.name, new PointF((q0.X + q1.X) / 2 + w / 2 + 3, (q0.Y + q1.Y) / 2 - 8), 7.5f, gdi_color(t));
+            draw_label(g, t.name, new System.Drawing.PointF((q0.X + q1.X) / 2 + w / 2 + 3, (q0.Y + q1.Y) / 2 - 8), 7.5f, gdi_color(t));
         }
 
         /// <summary>какую ручку выбранной цели задевает точка картинки v (пиксели картинки), tol - радиус захвата в пикселях картинки</summary>
