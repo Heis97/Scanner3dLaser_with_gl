@@ -596,6 +596,7 @@ namespace opengl3
             bool show = t != null && drill_chk_arrow != null && drill_chk_arrow.Checked;
             double len = show ? t.Fd * (double)drill_num_arrow.Value / 100.0 : 0;
             double tip = t != null ? t.PosMm : 0;
+            rb.feed_pos_mm = tip;                    // модель инструмента: каретка и сверло по подаче
             bool changed = show != rb.force_arrow_visible || Math.Abs(len - rb.force_arrow_len_mm) > 0.5 || Math.Abs(tip - rb.force_arrow_tip_mm) > 0.2;
             rb.force_arrow_visible = show;
             rb.force_arrow_len_mm = len;

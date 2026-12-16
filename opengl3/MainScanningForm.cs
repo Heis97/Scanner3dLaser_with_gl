@@ -11407,12 +11407,112 @@ namespace opengl3
             y += 158;
             textBox_place_report = new System.Windows.Forms.TextBox { Location = new Point(x, y), Size = new System.Drawing.Size(920, 230), Multiline = true, ReadOnly = true, ScrollBars = System.Windows.Forms.ScrollBars.Both, WordWrap = false, Font = new System.Drawing.Font("Consolas", 9F) };
             tab.Controls.Add(textBox_place_report);
+            navig_drill_tool_build_ui(tab, x, y + 240);
             navig_place_report(
                 "Оценка: для каждой цели перебираются поворот инструмента вокруг оси и конфигурация; на точке подхода, посередине и на цели проверяются\n" +
                 "досягаемость (без резких поворотов суставов), касание сфер маркера модели звеньями и блоком инструмента, вход звеньев и блока в тело/стол по КТ,\n" +
                 "видимость маркера модели и маркера на фланце из всех камер (угол к камере и перекрытие лучей звеньями, блоком, телом).\n" +
                 "Подбор - перебор сдвигов базы робота в её плоскости XY (и по Z, если задано). Выбранный вариант показывается полупрозрачным роботом.\n" +
                 "Матрицы маркеров: кнопки «текущий» берут их из регистрации по КТ и hand-eye. Блок инструмента - корпус без свободной части сверла.");
+        }
+
+        // ================= модель сверлильного инструмента из STEP (models\drill_tool) =================
+        System.Windows.Forms.Label label_tool_model;
+        System.Windows.Forms.CheckBox checkBox_tool_model;
+        System.Windows.Forms.NumericUpDown num_tool_feed_cad, num_tool_feed_laser;
+
+        /// <summary>загрузить drill_tool.json и STL; если привязки в файле нет - привязать по маркеру на фланце</summary>
+        void navig_drill_tool_load()
+        {
+            var rb = navig_system?.robot;
+            if (rb == null) return;
+            var dt = new DrillToolModel();
+            if (!dt.Load(out string err)) { Console.WriteLine("Модель инструмента: " + err); rb.drill_tool = null; return; }
+            rb.drill_tool = dt;
+            if (dt.M_cad_in_flange == null) navig_drill_tool_attach(false);
+            Console.WriteLine("Модель инструмента: " + dt.attach_info);
+        }
+
+        bool navig_drill_tool_attach(bool verbose)
+        {
+            var rb = navig_system?.robot;
+            var dt = rb?.drill_tool;
+            if (dt == null) { if (verbose) navig_drill_tool_status("Модель инструмента не загружена (нет models\\drill_tool\\drill_tool.json)"); return false; }
+            double[][] pts = null;
+            int ti = navig_system.robot_marker_tool;
+            if (ti >= 0 && ti < navig_system.tools.Length && System.IO.File.Exists(navig_tools_json))
+                pts = CtMarkerFinder.LoadToolPoints(navig_tools_json, navig_system.tools[ti].ext_ind);
+            bool ok = dt.AttachByMarker(rb.M_flange_in_marker, pts, out string rep);
+            if (verbose) navig_drill_tool_status((ok ? "Привязано " : "Не привязано: ") + rep);
+            glControl1?.Invalidate();
+            return ok;
+        }
+
+        void navig_drill_tool_status(string extra = null)
+        {
+            if (label_tool_model == null) return;
+            var dt = navig_system?.robot?.drill_tool;
+            if (dt == null) { label_tool_model.Text = "Модель не загружена: положите папку drill_tool в models рядом с программой." + (extra != null ? "\n" + extra : ""); return; }
+            var tool = NavigTargetPlanner.ParseTool(textBox_exec_tool.Text);
+            label_tool_model.Text = "Привязка: " + dt.attach_info + "\n" + (tool != null ? dt.CompareWithLaser(tool) : "нет инструмента") +
+                (extra != null ? "\n" + extra : "");
+        }
+
+        void navig_drill_tool_build_ui(System.Windows.Forms.Control tab, int x, int y)
+        {
+            var g = new System.Windows.Forms.GroupBox { Text = "Модель инструмента (STEP): неподвижная часть - по маркеру/фланцу, каретка - по подаче, сверло - по лазерной калибровке", Location = new Point(x, y), Size = new System.Drawing.Size(920, 150) };
+            tab.Controls.Add(g);
+            var dt = navig_system?.robot?.drill_tool;
+            checkBox_tool_model = new System.Windows.Forms.CheckBox { Text = "Показывать", Location = new Point(10, 22), Size = new System.Drawing.Size(110, 22), Checked = dt == null || dt.Visible };
+            checkBox_tool_model.CheckedChanged += (s, e) => { var d = navig_system?.robot?.drill_tool; if (d != null) { d.Visible = checkBox_tool_model.Checked; glControl1?.Invalidate(); } };
+            g.Controls.Add(checkBox_tool_model);
+            g.Controls.Add(new System.Windows.Forms.Label { Text = "Подача в CAD, мм", Location = new Point(130, 25), Size = new System.Drawing.Size(115, 20) });
+            num_tool_feed_cad = new System.Windows.Forms.NumericUpDown { Location = new Point(245, 22), Size = new System.Drawing.Size(70, 22), Minimum = -300, Maximum = 300, DecimalPlaces = 1, Increment = 1, Value = dt != null ? (decimal)dt.feed_pos_in_cad_mm : 0 };
+            num_tool_feed_cad.ValueChanged += (s, e) => { var d = navig_system?.robot?.drill_tool; if (d != null) { d.feed_pos_in_cad_mm = (double)num_tool_feed_cad.Value; navig_drill_tool_status(); glControl1?.Invalidate(); } };
+            g.Controls.Add(num_tool_feed_cad);
+            g.Controls.Add(new System.Windows.Forms.Label { Text = "Подача при лазерной калибровке, мм", Location = new Point(330, 25), Size = new System.Drawing.Size(220, 20) });
+            num_tool_feed_laser = new System.Windows.Forms.NumericUpDown { Location = new Point(550, 22), Size = new System.Drawing.Size(70, 22), Minimum = -300, Maximum = 300, DecimalPlaces = 1, Increment = 1, Value = dt != null ? (decimal)dt.feed_pos_at_laser_mm : 0 };
+            num_tool_feed_laser.ValueChanged += (s, e) => { var d = navig_system?.robot?.drill_tool; if (d != null) { d.feed_pos_at_laser_mm = (double)num_tool_feed_laser.Value; navig_drill_tool_status(); glControl1?.Invalidate(); } };
+            g.Controls.Add(num_tool_feed_laser);
+            System.Windows.Forms.Button GB(string text, int bx, int by, int w, Action a)
+            {
+                var b = new System.Windows.Forms.Button { Text = text, Location = new Point(bx, by), Size = new System.Drawing.Size(w, 30) };
+                b.Click += (s, e) => a();
+                g.Controls.Add(b);
+                return b;
+            }
+            GB("Перезагрузить", 640, 18, 120, () =>
+            {
+                navig_drill_tool_load();
+                var d = navig_system?.robot?.drill_tool;
+                if (d != null) { num_tool_feed_cad.Value = (decimal)d.feed_pos_in_cad_mm; num_tool_feed_laser.Value = (decimal)d.feed_pos_at_laser_mm; }
+                navig_drill_tool_status();
+                glControl1?.Invalidate();
+            });
+            GB("Привязать по маркеру", 10, 52, 180, () => navig_drill_tool_attach(true));
+            GB("Сохранить в drill_tool.json", 200, 52, 200, () =>
+            {
+                var d = navig_system?.robot?.drill_tool;
+                if (d == null) return;
+                navig_drill_tool_status(d.Save(out string err) ? "Сохранено: подача и привязка (" + d.attach_info + ")" : "Не сохранить: " + err);
+            });
+            GB("Блок для оценки по модели", 410, 52, 200, () =>
+            {
+                var d = navig_system?.robot?.drill_tool;
+                var tool = NavigTargetPlanner.ParseTool(textBox_exec_tool.Text);
+                if (d == null || tool == null || !d.BoxInTool(tool, 0, out Point3d_GL c, out Point3d_GL sz))
+                {
+                    navig_drill_tool_status("Блок не посчитать: нужна привязка модели и инструмент");
+                    return;
+                }
+                var ci = System.Globalization.CultureInfo.InvariantCulture;
+                textBox_place_box_c.Text = c.x.ToString("0", ci) + "; " + c.y.ToString("0", ci) + "; " + c.z.ToString("0", ci);
+                textBox_place_box_s.Text = sz.x.ToString("0", ci) + "; " + sz.y.ToString("0", ci) + "; " + sz.z.ToString("0", ci);
+                navig_drill_tool_status("Блок по модели (корпус и каретка при подаче 0, без сверла): центр " + textBox_place_box_c.Text + ", размер " + textBox_place_box_s.Text);
+            });
+            label_tool_model = new System.Windows.Forms.Label { Location = new Point(10, 88), Size = new System.Drawing.Size(900, 56), Font = new System.Drawing.Font("Consolas", 8.5F) };
+            g.Controls.Add(label_tool_model);
+            navig_drill_tool_status();
         }
 
         void navig_place_report(string text)
@@ -12181,6 +12281,7 @@ namespace opengl3
             navig_system.robot.robotType = RobotFrame.RobotType.RC5;
             navig_system.robot.live_base = navig_system.live_base;   // история поз робота пишется в живую базу
             load_handeye_navig();
+            navig_drill_tool_load();
             navig_system.surf_pointer_tool = 0;            // указатель для уточнения регистрации - tool_marker
             navig_system.load_pointer_tip();               // кончик указателя (калибровка вращением вокруг лунки)
 

@@ -1069,6 +1069,11 @@ namespace opengl3
         }
 
         // ---------- оценка расстановки: виртуальный робот на другой базе и блок инструмента ----------
+        /// <summary>модель сверлильного инструмента из STEP (неподвижная часть, каретка, сверло); null - нет</summary>
+        public DrillToolModel drill_tool;
+        /// <summary>показание подачи блока сверления, мм (+ - вглубь)</summary>
+        public double feed_pos_mm;
+
         /// <summary>база виртуального робота в системе камер; null - как у реального</summary>
         public Matrix<double> M_base_in_world_virt;
         /// <summary>блок инструмента в системе фланца (рисуется на виртуальном роботе); null - не рисуется</summary>
@@ -1265,6 +1270,11 @@ namespace opengl3
                 if (Mf != null) graphic.buffersGl.setMatrobj(tool_box_name, 0, UtilMatr.to_matrix(base_v * Mf * M_box_in_flange));
             }
             set_force_arrow(graphic, base_m, visible);
+            if (drill_tool != null)
+            {
+                var Mf = q_real != null && q_real.Length >= 6 ? flange_in_base(q_real, q_real_rad) : null;
+                drill_tool.Draw(graphic, base_m, Mf, M_tool_in_flange, feed_pos_mm, visible);
+            }
 
             for (int i = 0; i < models_name.Count; i++)
             {
