@@ -12530,7 +12530,7 @@ namespace opengl3
             return m != null && m.ctSliceFull != null && m.orig_model != null;
         }
 
-        static void navig_set_scroll(ScrollBar sb, int v)
+        static void navig_set_scroll(System.Windows.Forms.ScrollBar sb, int v)
         {
             sb.Value = Math.Max(sb.Minimum, Math.Min(sb.Maximum, v));
         }
