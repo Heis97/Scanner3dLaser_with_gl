@@ -102,6 +102,8 @@ namespace opengl3
             if (limits) orig_model = DicomProcess.compVoxelModel(ctSliceFull.SlicesAxial_mat, limits_ps, ctSliceFull.axial_koef);
             else orig_model = DicomProcess.compVoxelModel(ctSliceFull.SlicesAxial_mat, ctSliceFull.axial_koef);
             if (orig_model == null) return;
+            // индекс вокселя orig_model = полный индекс объёма (model_to_idx) - orig_model_offset
+            orig_model_offset = limits ? new[] { limits_ps[0].X, limits_ps[1].X, limits_ps[2].X } : new[] { 0, 0, 0 };
 
 
             //========================================================================
@@ -143,12 +145,18 @@ namespace opengl3
 
         public const int handle_none = 0, handle_entry = 1, handle_tip = 2, handle_body = 3;
 
-        /// <summary>точка модели -> индексы изотропного объёма (x, y, z) в вокселях</summary>
-        Point3d_GL model_to_idx(Point3d_GL p)
+        /// <summary>начало orig_model в полном изотропном объёме (при построении с обрезкой), вокселей</summary>
+        public int[] orig_model_offset = new[] { 0, 0, 0 };
+
+        /// <summary>
+        /// точка модели -> индексы полного изотропного объёма (x, y, z) в вокселях: x, y - пиксели среза, z - номер среза * axial_koef.
+        /// Индекс в orig_model = этот индекс - orig_model_offset.
+        /// </summary>
+        public Point3d_GL model_to_idx(Point3d_GL p)
         {
             return (p + transf_work_mri) / ctSliceFull.pix_xy;
         }
-        Point3d_GL idx_to_model(Point3d_GL i)
+        public Point3d_GL idx_to_model(Point3d_GL i)
         {
             return i * ctSliceFull.pix_xy - transf_work_mri;
         }
@@ -557,7 +565,7 @@ namespace opengl3
         {
             if (orig_model == null || ctSliceFull == null) return false;
             var i = model_to_idx(p_model);
-            int x = (int)Math.Round(i.x), y = (int)Math.Round(i.y), z = (int)Math.Round(i.z);
+            int x = (int)Math.Round(i.x) - orig_model_offset[0], y = (int)Math.Round(i.y) - orig_model_offset[1], z = (int)Math.Round(i.z) - orig_model_offset[2];
             if (x < 0 || y < 0 || z < 0 || x >= orig_model.GetLength(0) || y >= orig_model.GetLength(1) || z >= orig_model.GetLength(2)) return false;
             return orig_model[x, y, z] >= thr;
         }
@@ -567,8 +575,9 @@ namespace opengl3
         {
             mn = new Point3d_GL(); mx = new Point3d_GL();
             if (orig_model == null || ctSliceFull == null) return false;
-            mn = idx_to_model(new Point3d_GL(0, 0, 0));
-            mx = idx_to_model(new Point3d_GL(orig_model.GetLength(0) - 1, orig_model.GetLength(1) - 1, orig_model.GetLength(2) - 1));
+            var o = new Point3d_GL(orig_model_offset[0], orig_model_offset[1], orig_model_offset[2]);
+            mn = idx_to_model(o);
+            mx = idx_to_model(o + new Point3d_GL(orig_model.GetLength(0) - 1, orig_model.GetLength(1) - 1, orig_model.GetLength(2) - 1));
             return true;
         }
 

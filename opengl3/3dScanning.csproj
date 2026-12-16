@@ -175,6 +175,9 @@
     <Compile Include="PathPlanning\CartesianServo.cs" />
     <Compile Include="Camera\NavigTargetPlanner.cs" />
     <Compile Include="Camera\RobotPlacementPlanner.cs" />
+    <Compile Include="Camera\TargetViewForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="PathPlanning\RozumPoint.cs" />
     <Compile Include="PathPlanning\TrajParams.cs" />
     <Compile Include="RobotScanner.cs">

@@ -12407,6 +12407,7 @@ namespace opengl3
             navig_system.targets[target_ind].update_model = true;
             //2d-------------------------------------------
             navig_system.model.redraw_navig_slices(navig_system.targets, ref imageBox_navig_axial, ref imageBox_navig_sagital, ref imageBox_navig_coronal);
+            navig_target_view_update();
 
         }
        
@@ -12476,6 +12477,7 @@ namespace opengl3
         // ================= цели на срезах КТ: выбор, переход, правка мышью =================
         CheckBox checkBox_navig_targets_all;
         CheckBox checkBox_navig_ct_smooth;
+        TargetViewForm navig_target_view;
         int navig_drag_ax = -1, navig_drag_handle = NavigModel.handle_none;
         PointF navig_drag_prev;
         /// <summary>режим ImageBox до наведения на ручку цели (пока курсор над ручкой - Minimum: нет рамки увеличения)</summary>
@@ -12504,6 +12506,9 @@ namespace opengl3
                 foreach (var b in boxes) { b.InterpolationMode = mode; b.Invalidate(); }
             };
             tabPage_navig_target.Controls.Add(checkBox_navig_ct_smooth);
+            var but_view = new System.Windows.Forms.Button { Text = "Вид вдоль цели", Location = new Point(6, 290), Size = new System.Drawing.Size(119, 34) };
+            but_view.Click += (s, e) => navig_target_view_open();
+            tabPage_navig_target.Controls.Add(but_view);
 
             checkBox_navig_targets_all = new CheckBox { Text = "Все цели целиком", Location = new Point(6, 82), AutoSize = true };
             checkBox_navig_targets_all.CheckedChanged += (s, e) =>
@@ -12521,6 +12526,31 @@ namespace opengl3
                 Text = "На срезах КТ (ЛКМ):\n● вход, ■ конец - тянуть;\nза тело цели - сдвиг целиком.\nДвойной клик - срезы в точку,\nCtrl - вход сюда, Shift - конец."
             };
             tabPage_navig_target.Controls.Add(hint);
+        }
+
+        /// <summary>окно «Вид вдоль цели»: три среза через ось выбранной цели (A, B вдоль оси, C поперёк)</summary>
+        void navig_target_view_open()
+        {
+            if (navig_system?.model == null) return;
+            if (navig_target_view == null || navig_target_view.IsDisposed)
+            {
+                navig_target_view = new TargetViewForm(navig_system);
+                navig_target_view.Location = new Point(Left + 60, Top + 60);
+                navig_target_view.TargetEdited += t =>
+                {
+                    t.update_model = true;
+                    propertyGrid_navig_target.Refresh();
+                    if (navig_system.model.overlay_screen) navig_invalidate_slices(); else navig_redraw_slices();
+                };
+                navig_target_view.Show(this);
+            }
+            else navig_target_view.Activate();
+            navig_target_view.SetTarget(navig_system.model.selected_target);
+        }
+
+        void navig_target_view_update()
+        {
+            if (navig_target_view != null && !navig_target_view.IsDisposed) navig_target_view.UpdateAll();
         }
 
         void navig_redraw_slices()
@@ -12609,6 +12639,7 @@ namespace opengl3
             navig_system.model.selected_target = t;
             if (t != null && navig_slices_ready()) navig_goto_point((t.p1 + t.p2) / 2);
             navig_redraw_slices();
+            if (navig_target_view != null && !navig_target_view.IsDisposed) navig_target_view.SetTarget(t);
         }
 
         void navig_slice_mouse_down(ImageBox ib, int ax, MouseEventArgs e)
@@ -12641,6 +12672,7 @@ namespace opengl3
             navig_drag_prev = v;
             // срезы не меняются - перерисовываем только то, что поверх
             if (m.overlay_screen) navig_invalidate_slices(); else navig_redraw_slices();
+            navig_target_view_update();
         }
 
         void navig_slice_mouse_up(ImageBox ib, int ax, MouseEventArgs e)
@@ -12671,6 +12703,7 @@ namespace opengl3
             t.update_model = true;
             propertyGrid_navig_target.Refresh();
             navig_redraw_slices();
+            navig_target_view_update();
         }
 
         // ================= маркер на КТ и тестовые цели =================
