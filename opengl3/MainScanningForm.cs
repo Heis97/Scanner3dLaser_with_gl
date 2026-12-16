@@ -12466,7 +12466,7 @@ namespace opengl3
         {
             navig_vision = new NavigVisionClient();
             navig_vision.Disconnected += () => Console.WriteLine("NavigSysVision отключился");
-            try { await navig_vision.ConnectAsync("127.0.0.1", 62000); }
+            try { await navig_vision.ConnectAsync("10.10.10.120", 62000); }//192.168.10.10  //127.0.0.1
             catch (Exception ex) { Console.WriteLine("Нет связи с NavigSysVision: " + ex.Message); return; }
             timer_navig_processing.Start();
         }
