@@ -1049,6 +1049,8 @@ namespace opengl3
         /// <summary>строка служебного ответа робота, начиная с префикса ("laser_tool ok|..."); вызывается из потока приёма</summary>
         public event Action<string> ServiceLineReceived;
         string _svc_tail = "";
+        /// <summary>laser_tool - результат калибровки TCP; laser_tcp / laser_log - ход калибровки TCP, запущенной из основного ПО</summary>
+        static readonly string[] service_prefixes = { "laser_tool ", "laser_tcp ", "laser_log " };
         void scan_service_lines(string chunk)
         {
             // поток TCP режется произвольно: копим неполную последнюю строку
@@ -1058,8 +1060,11 @@ namespace opengl3
             if (_svc_tail.Length > 4096) _svc_tail = "";
             for (int i = 0; i < lines.Length - 1; i++)
             {
-                int k = lines[i].IndexOf("laser_tool ");
-                if (k >= 0) ServiceLineReceived?.Invoke(lines[i].Substring(k).Trim());
+                foreach (var pref in service_prefixes)
+                {
+                    int k = lines[i].IndexOf(pref);
+                    if (k >= 0) { ServiceLineReceived?.Invoke(lines[i].Substring(k).Trim()); break; }
+                }
             }
         }
         /// <summary>запросить у ПО робота результат последней калибровки TCP лазером (ответ - "laser_tool ...")</summary>
@@ -1120,6 +1125,14 @@ namespace opengl3
         protected override void OnMessageReceived(string message)
         {
             //Interlocked.Increment(ref _messageCounter);
+            _last_rx_ticks = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (message != null && message.TrimStart().StartsWith("status"))
+            {
+                // PulseApp на связи, но сам робот к нему не подключён (он переподключается сам) - углов нет
+                pulse_no_robot = message.Contains("norobot");
+                return;
+            }
+            pulse_no_robot = false;
             if (message != null) scan_service_lines(message);
             if (message != null)
             {
@@ -1151,37 +1164,117 @@ namespace opengl3
             lock (_lock) { _latestFrame = frame; }
         }
 
+        // ---------- подключение к PulseApp с автоматическим переподключением ----------
+        public string host = "10.10.10.3";
+        public int port = 30006;
+        /// <summary>нажато "Подключить" и не нажато "Отключить": связь держится, при обрыве - переподключение</summary>
+        public bool want_connected;
+        /// <summary>нет данных дольше - соединение считается повисшим и переподключается, с (PulseApp шлёт углы каждые 20 мс)</summary>
+        public double rx_timeout_s = 3.0;
+        public int reconnect_period_ms = 2000;
+        public Label label_status;
+        /// <summary>PulseApp на связи, но робот к нему не подключён</summary>
+        public volatile bool pulse_no_robot;
+        long _last_rx_ticks;
+        bool _handlers, _connecting;
+        DateTime _next_try = DateTime.MinValue;
+        string _status_shown;
+
+        void set_status(string text)
+        {
+            var l = label_status;
+            if (l == null || l.IsDisposed) { Console.WriteLine("Робот: " + text); return; }
+            if (l.InvokeRequired) { try { l.BeginInvoke((Action)(() => set_status(text))); } catch (Exception) { } return; }
+            if (_status_shown == text) return;
+            _status_shown = text;
+            l.Text = text;
+            Console.WriteLine("Робот: " + text);
+        }
+
+        double rx_age_s()
+        {
+            return (System.Diagnostics.Stopwatch.GetTimestamp() - System.Threading.Interlocked.Read(ref _last_rx_ticks)) / (double)System.Diagnostics.Stopwatch.Frequency;
+        }
+
         private void OnDisconnected()
         {
-            /*this.Invoke((MethodInvoker)(() =>
+            if (want_connected)
             {
-
-                label_navig_robot_status.Text = "Отключён";
-            }));*/
+                _next_try = DateTime.Now.AddMilliseconds(300);
+                set_status("Связь с роботом потеряна - переподключение...");
+            }
+            else set_status("Отключён");
         }
+
+        /// <summary>кнопка "Подключить": подключиться (или переподключиться) и дальше держать связь</summary>
         async public Task connect_start()
         {
-            _uiTimer = new System.Windows.Forms.Timer { Interval = 50 };
-            _uiTimer.Tick += UiTimer_Tick;
-            _uiTimer.Start();
+            if (!_handlers)
+            {
+                _handlers = true;
+                _uiTimer = new System.Windows.Forms.Timer { Interval = 50 };
+                _uiTimer.Tick += UiTimer_Tick;
+                _uiTimer.Start();
+                FrameUpdated += OnFrameUpdated;
+                Disconnected += OnDisconnected;
+            }
+            want_connected = true;
+            if (_connecting) return;
+            if (IsConnected) await DisconnectAsync();   // повторное нажатие - переподключение
+            await try_connect();
+        }
 
-            FrameUpdated += OnFrameUpdated;
-            Disconnected += OnDisconnected;
+        /// <summary>кнопка "Отключить": разорвать связь и не переподключаться</summary>
+        public async Task disconnect_user()
+        {
+            want_connected = false;
+            await DisconnectAsync();
+            set_status("Отключён");
+        }
 
+        async Task try_connect()
+        {
+            if (_connecting) return;
+            _connecting = true;
+            set_status("Подключение к " + host + ":" + port + "...");
             try
             {
-                //label_navig_robot_status.Text = "Подключение...";
-
-                string host = "10.10.10.3";
-                var port = 30006;
-
                 await ConnectAsync(host, port);
-                //label_navig_robot_status.Text = "Подключено";
+                System.Threading.Interlocked.Exchange(ref _last_rx_ticks, System.Diagnostics.Stopwatch.GetTimestamp());
+                _svc_tail = "";
+                pulse_no_robot = false;
+                set_status("Подключено к " + host);
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Ошибка подключения: {ex.Message}");
-                //label_navig_robot_status.Text = "Ошибка";
+                _next_try = DateTime.Now.AddMilliseconds(reconnect_period_ms);
+                set_status("Нет связи с роботом (" + ex.Message + ")" + (want_connected ? " - повтор через " + reconnect_period_ms / 1000 + " с" : ""));
+            }
+            finally { _connecting = false; }
+        }
+
+        async Task reconnect_now(string reason)
+        {
+            set_status(reason + " - переподключение...");
+            _connecting = true;
+            try { await DisconnectAsync(); }
+            catch (Exception) { }
+            finally { _connecting = false; }
+            if (want_connected) await try_connect();
+        }
+
+        void watch_connection()
+        {
+            if (!want_connected || _connecting) return;
+            if (IsConnected)
+            {
+                double age = rx_age_s();
+                if (age > rx_timeout_s) { var _ = reconnect_now("Нет данных от робота " + Math.Round(age, 1) + " с"); return; }
+                set_status(pulse_no_robot ? "Подключено к PulseApp, но робот к нему не подключён (PulseApp подключается сам)" : "Подключено к " + host);
+            }
+            else if (DateTime.Now >= _next_try)
+            {
+                var _ = try_connect();
             }
         }
         public async Task SendFrameAsync(RobotFrame frame)
@@ -1192,6 +1285,7 @@ namespace opengl3
 
         private void UiTimer_Tick(object sender, EventArgs e)
         {
+            watch_connection();
             string frame;
             lock (_lock) { frame = _latestFrame; }
             if (frame != null)

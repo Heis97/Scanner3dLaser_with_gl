@@ -244,7 +244,10 @@ namespace opengl3
     {
         private TcpClient _client;
         private NetworkStream _stream;
-        private readonly CancellationTokenSource _cts = new CancellationTokenSource();
+        // новый на каждое подключение: после DisconnectAsync тот же объект можно подключать снова
+        private CancellationTokenSource _cts = new CancellationTokenSource();
+        /// <summary>сколько ждать ответа сервера при подключении, мс (TcpClient сам ждёт ~20 с)</summary>
+        public int ConnectTimeoutMs = 3000;
         private Task _readerTask;
         private readonly byte[] _readBuffer = new byte[4096];
         private readonly StringBuilder _messageBuilder = new StringBuilder();
@@ -258,10 +261,23 @@ namespace opengl3
             if (IsConnected)
                 throw new InvalidOperationException("Клиент уже подключён.");
 
-            _client = new TcpClient();
-            await _client.ConnectAsync(host, port);
-            _stream = _client.GetStream();
-            _readerTask = Task.Run(ReaderLoopAsync);
+            try { _client?.Close(); } catch (Exception) { }
+            try { _cts?.Dispose(); } catch (Exception) { }
+            _cts = new CancellationTokenSource();
+            var client = new TcpClient { NoDelay = true };
+            var conn = client.ConnectAsync(host, port);
+            if (await Task.WhenAny(conn, Task.Delay(ConnectTimeoutMs)) != conn)
+            {
+                client.Close();
+                var _ = conn.ContinueWith(t => { var ex = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+                throw new TimeoutException(host + ":" + port + " не ответил за " + ConnectTimeoutMs / 1000.0 + " с");
+            }
+            await conn;   // ошибка подключения - здесь
+            _client = client;
+            _stream = client.GetStream();
+            var stream = _stream;
+            var token = _cts.Token;
+            _readerTask = Task.Run(() => ReaderLoopAsync(client, stream, token));
         }
 
         public async Task SendAsync(string message)
@@ -275,23 +291,27 @@ namespace opengl3
 
         public async Task DisconnectAsync()
         {
-            if (!IsConnected) return;
-
+            if (_client == null) return;
+            bool was = IsConnected;
             _cts.Cancel();
+            // в .NET Framework ReadAsync не реагирует на токен отмены: чтение прерывает только закрытие потока
+            try { _stream?.Close(); } catch (Exception) { }
+            try { _client?.Close(); } catch (Exception) { }
             if (_readerTask != null)
-                await _readerTask;
-
-            _stream?.Close();
-            _client?.Close();
-            Disconnected?.Invoke();
+            {
+                try { await _readerTask; } catch (Exception) { }
+            }
+            _stream = null;
+            _client = null;
+            if (was) Disconnected?.Invoke();
         }
-        private async Task ReaderLoopAsync()
+        private async Task ReaderLoopAsync(TcpClient client, NetworkStream stream, CancellationToken token)
         {
             try
             {
-                while (!_cts.Token.IsCancellationRequested && IsConnected)
+                while (!token.IsCancellationRequested && client.Connected)
                 {
-                    int bytesRead = await _stream.ReadAsync(_readBuffer, 0, _readBuffer.Length, _cts.Token);
+                    int bytesRead = await stream.ReadAsync(_readBuffer, 0, _readBuffer.Length, token);
                     if (bytesRead == 0) break;
 
                     string chunk = Encoding.UTF8.GetString(_readBuffer, 0, bytesRead);
@@ -313,9 +333,10 @@ namespace opengl3
             }
             finally
             {
-                if (IsConnected)
+                // сервер закрыл соединение или оно оборвалось (не наш DisconnectAsync)
+                if (!token.IsCancellationRequested)
                 {
-                    _client.Close();
+                    try { client.Close(); } catch (Exception) { }
                     Disconnected?.Invoke();
                 }
             }

@@ -11032,6 +11032,7 @@ namespace opengl3
             // оси инструмента у робота в 3d - по этой же матрице
             textBox_exec_tool.TextChanged += (s, e) => navig_tool_text_changed();
             B("TCP из лазерной калибровки", x + 410, y + 17, 230, (s, e) => navig_tool_from_laser());
+            B("Калибровка TCP лазером...", x + 650, y + 17, 210, (s, e) => navig_laser_calib_open());
             if (navig_system?.robot != null) navig_system.robot.M_tool_in_flange = NavigTargetPlanner.ParseTool(textBox_exec_tool.Text);
             tab.Controls.Add(textBox_exec_tool);
             y += 56;
@@ -11239,6 +11240,19 @@ namespace opengl3
         const string navig_tool_file = "navig_tool.txt";
         bool laser_tool_subscribed = false, laser_tool_waiting = false;
 
+        LaserTcpForm laser_tcp_form;
+        System.Windows.Forms.Button button_navig_laser_calib;
+        /// <summary>окно калибровки TCP лазером на роботе (запуск, «Продолжить», стоп, ход)</summary>
+        void navig_laser_calib_open()
+        {
+            var robot = navig_system?.robot;
+            if (robot == null) { navig_exec_status("Навигация не загружена"); return; }
+            if (laser_tcp_form == null || laser_tcp_form.IsDisposed)
+                laser_tcp_form = new LaserTcpForm(robot, () => navig_tool_from_laser());
+            laser_tcp_form.Show(this);
+            laser_tcp_form.Activate();
+        }
+
         void navig_tool_from_laser()
         {
             var robot = navig_system?.robot;
@@ -11250,7 +11264,11 @@ namespace opengl3
             }
             if (!laser_tool_subscribed)
             {
-                robot.ServiceLineReceived += line => { try { BeginInvoke((Action)(() => navig_tool_laser_reply(line))); } catch (Exception) { } };
+                robot.ServiceLineReceived += line =>
+                {
+                    if (!line.StartsWith("laser_tool ")) return;
+                    try { BeginInvoke((Action)(() => navig_tool_laser_reply(line))); } catch (Exception) { }
+                };
                 laser_tool_subscribed = true;
             }
             laser_tool_waiting = true;
@@ -12514,6 +12532,26 @@ namespace opengl3
             navig_system.load_pointer_tip();               // кончик указателя (калибровка вращением вокруг лунки)
 
             navig_system.robot.label_navig_robot_status_pose = label_navig_robot_status_pose;
+            navig_system.robot.label_status = label_navig_robot_status;
+            if (button_navig_laser_calib == null)
+            {
+                button_navig_laser_calib = new System.Windows.Forms.Button { Text = "Калибровка TCP лазером...", Location = new Point(560, 6), Size = new System.Drawing.Size(220, 33) };
+                button_navig_laser_calib.Click += (s, e) => navig_laser_calib_open();
+                tabPage_robot_calibr.Controls.Add(button_navig_laser_calib);
+            }
+            // обрыв связи с роботом: PulseApp сам выключает слежение, здесь - снять режим слежения и движение
+            navig_system.robot.Disconnected += () =>
+            {
+                try
+                {
+                    BeginInvoke((Action)(() =>
+                    {
+                        if (checkBox_exec_track != null && checkBox_exec_track.Checked)
+                            navig_exec_stop("Связь с роботом потеряна - слежение остановлено");
+                    }));
+                }
+                catch (Exception) { }
+            };
         }
 
 
@@ -13262,8 +13300,7 @@ namespace opengl3
 
         private async void button_navig_disconnect_robot_Click(object sender, EventArgs e)
         {
-            await navig_system.robot.DisconnectAsync();
-            label_navig_robot_status.Text = "Отключён";
+            await navig_system.robot.disconnect_user();
         }
 
         
