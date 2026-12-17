@@ -11039,6 +11039,15 @@ namespace opengl3
             tab.Controls.Add(textBox_exec_tool);
             y += 56;
             L("Безопасное расстояние, мм", x, y, 200); num_exec_safe = N(x + 210, y - 2, (decimal)NavigTargetPlanner.SafeDistMm, 5, 500);
+            // поворот инструмента вокруг оси цели (ось сверления задана целью, поворот вокруг неё - свободен)
+            L("Поворот инструмента вокруг оси цели:", x + 330, y, 300);
+            combo_exec_theta = new System.Windows.Forms.ComboBox { Location = new Point(x + 330, y + 22), Size = new Size(330, 22), DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList };
+            combo_exec_theta.Items.AddRange(new object[] { "наименьший поворот суставов", "как текущая ориентация инструмента", "как запомненная ориентация", "заданный угол, град:" });
+            combo_exec_theta.SelectedIndex = 0;
+            tab.Controls.Add(combo_exec_theta);
+            num_exec_theta = N(x + 670, y + 22, 0, 0, 359);
+            B("Запомнить ориентацию", x + 330, y + 50, 200, (s, e) => navig_exec_remember_orient());
+            label_exec_orient = L("", x + 540, y + 56, 320);
             y += 28;
             L("Глубина от точки входа, мм", x, y, 200); num_exec_depth = N(x + 210, y - 2, 0, -100, 200, 1, 0.5m);
             y += 28;
@@ -12179,6 +12188,32 @@ namespace opengl3
         }
 
         /// <summary>рассчитать план для выбранной цели по текущей позе цели и робота; show - показать на виртуальном роботе</summary>
+        System.Windows.Forms.ComboBox combo_exec_theta;
+        System.Windows.Forms.NumericUpDown num_exec_theta;
+        System.Windows.Forms.Label label_exec_orient;
+        Matrix<double> exec_orient_saved;     // запомненная ориентация инструмента в системе модели (КТ)
+
+        /// <summary>текущая ориентация инструмента (фланец * инструмент) в базе; null - нет позы робота или инструмента</summary>
+        Matrix<double> navig_exec_tool_now()
+        {
+            var q = navig_system.robot.get_actual_pose_deg();
+            var tool = NavigTargetPlanner.ParseTool(textBox_exec_tool.Text);
+            if (q == null || tool == null) return null;
+            return navig_system.robot.flange_in_base_deg(q) * tool;
+        }
+
+        /// <summary>запомнить, как сейчас повёрнут инструмент относительно пациента (в системе модели - не зависит от базы)</summary>
+        void navig_exec_remember_orient()
+        {
+            var Mt = navig_exec_tool_now();
+            var rb = navig_system.robot;
+            var Mmw = navig_system.matrix_model_to_camera1;
+            if (Mt == null || rb.M_base_in_world == null || Mmw == null) { navig_exec_status("Запомнить ориентацию: нужны поза робота, инструмент, база и регистрация модели"); return; }
+            exec_orient_saved = UtilOpenCV.inv(Mmw) * rb.M_base_in_world * Mt;
+            if (label_exec_orient != null) label_exec_orient.Text = "ориентация запомнена " + DateTime.Now.ToString("HH:mm:ss");
+            combo_exec_theta.SelectedIndex = 2;
+        }
+
         TargetPlan navig_exec_compute_plan()
         {
             if (exec_target == null) { navig_exec_status("Цель не выбрана"); return null; }
@@ -12200,7 +12235,23 @@ namespace opengl3
                 pose_check = RobotPlacementPlanner.MakePoseChecker(inp, navig_system.robot.M_base_in_world);
             }
             var t0 = DateTime.Now;
-            var plan = NavigTargetPlanner.Plan(exec_target.name, M_t, tool, q_ref, (double)num_exec_safe.Value, (double)num_exec_depth.Value, pose_check);
+            Matrix<double> pref = null;
+            double? th_fixed = null;
+            int mode = combo_exec_theta != null ? combo_exec_theta.SelectedIndex : 0;
+            if (mode == 1)
+            {
+                pref = navig_exec_tool_now();
+                if (pref == null) { navig_exec_status("Ориентация как сейчас: нет текущей позы робота или инструмента"); return null; }
+            }
+            else if (mode == 2)
+            {
+                var rb = navig_system.robot;
+                var Mmw = navig_system.matrix_model_to_camera1;
+                if (exec_orient_saved == null || rb.M_base_in_world == null || Mmw == null) { navig_exec_status("Ориентация не запомнена (кнопка «Запомнить ориентацию») или нет базы/регистрации"); return null; }
+                pref = UtilOpenCV.inv(rb.M_base_in_world) * Mmw * exec_orient_saved;
+            }
+            else if (mode == 3) th_fixed = (double)num_exec_theta.Value;
+            var plan = NavigTargetPlanner.Plan(exec_target.name, M_t, tool, q_ref, (double)num_exec_safe.Value, (double)num_exec_depth.Value, pose_check, pref, th_fixed);
             if (!plan.ok) { navig_exec_status(exec_target.name + ": " + plan.error); return null; }
             Console.WriteLine("exec plan " + Math.Round((DateTime.Now - t0).TotalMilliseconds) + " мс");
             return plan;
@@ -12215,7 +12266,8 @@ namespace opengl3
             var robot_q = navig_system.robot.get_actual_pose_deg();
             navig_exec_status(
                 "Цель: " + plan.name + "\n" +
-                "Поворот инструмента вокруг оси: " + Math.Round(plan.theta_deg, 1) + " град, конфигурация " + plan.turn + "\n" +
+                "Поворот инструмента вокруг оси: " + Math.Round(plan.theta_deg, 1) + " град, конфигурация " + plan.turn +
+                (plan.orient_deg >= 0 ? ", отличие от желаемой ориентации " + Math.Round(plan.orient_deg, 1) + " град" : "") + "\n" +
                 "Наибольший поворот сустава до подхода: " + Math.Round(plan.cost_deg, 1) + " град" + (robot_q == null ? " (робот не подключён - от нуля)" : "") + "\n" +
                 "Подход (q, град): " + plan.q_approach_str + "\n" +
                 "Цель    (q, град): " + plan.q_target_str + "\n" +
@@ -13120,6 +13172,12 @@ namespace opengl3
             var but_view = new System.Windows.Forms.Button { Text = "Вид вдоль цели", Location = new Point(6, 290), Size = new System.Drawing.Size(119, 34) };
             but_view.Click += (s, e) => navig_target_view_open();
             tabPage_navig_target.Controls.Add(but_view);
+            button_navig_targets_reg = new System.Windows.Forms.Button { Text = "Цели с КТ до операции...", Location = new Point(6, 394), Size = new System.Drawing.Size(165, 30) };
+            new System.Windows.Forms.ToolTip().SetToolTip(button_navig_targets_reg,
+                "Перенести цели, поставленные на другом КТ того же пациента (например до операции), на текущее КТ:\n" +
+                "КТ совмещаются по костям, каждый позвонок отдельно. Нужны файл целей и папка DICOM того КТ.");
+            button_navig_targets_reg.Click += (s, e) => navig_targets_from_other_ct();
+            tabPage_navig_target.Controls.Add(button_navig_targets_reg);
 
             checkBox_navig_targets_all = new CheckBox { Text = "Все цели целиком", Location = new Point(6, 82), AutoSize = true };
             checkBox_navig_targets_all.CheckedChanged += (s, e) =>
@@ -13372,6 +13430,93 @@ namespace opengl3
             navig_remove_targets_gl();
             navig_system.load_targets(navig_targets_json, false);
             navig_rebuild_targets_tree();
+        }
+
+        System.Windows.Forms.Button button_navig_targets_reg;
+        const string navig_targets_ct_folder_file = "targets_ct_folder.txt";
+
+        /// <summary>
+        /// цели с другого КТ того же пациента (на котором их ставили) - на текущее КТ: совмещение по костям
+        /// (грубо по маске кости, ICP по участку, затем по каждому позвонку - ICP и совпадение изображений)
+        /// </summary>
+        async void navig_targets_from_other_ct()
+        {
+            var cur = navig_system?.model?.ctSliceFull?.SlicesAxial;
+            if (cur == null || cur.Count < 10 || cur[0].Dataset == null) { MessageBox.Show("Сначала загрузите текущее КТ (на которое переносить цели)"); return; }
+            string json;
+            using (var dlg = new OpenFileDialog { Title = "Файл целей, поставленных на другом КТ", Filter = "Цели (*.json)|*.json", FileName = navig_targets_json })
+            {
+                try { dlg.InitialDirectory = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(navig_targets_json)); } catch (Exception) { }
+                if (dlg.ShowDialog() != DialogResult.OK) return;
+                json = dlg.FileName;
+            }
+            string folder;
+            using (var dlg = new FolderBrowserDialog { Description = "Папка DICOM того КТ, на котором ставили цели (например до операции)" })
+            {
+                try { if (System.IO.File.Exists(navig_targets_ct_folder_file)) dlg.SelectedPath = System.IO.File.ReadAllText(navig_targets_ct_folder_file).Trim(); } catch (Exception) { }
+                if (dlg.ShowDialog() != DialogResult.OK) return;
+                folder = dlg.SelectedPath;
+            }
+            try { System.IO.File.WriteAllText(navig_targets_ct_folder_file, folder); } catch (Exception) { }
+
+            // цели: имена и точки входа/конца в координатах пациента того КТ
+            Newtonsoft.Json.Linq.JObject root;
+            try { root = Newtonsoft.Json.Linq.JObject.Parse(System.IO.File.ReadAllText(json)); }
+            catch (Exception ex) { MessageBox.Show("Не прочитать " + json + ": " + ex.Message); return; }
+            var arr = root["targets"] as Newtonsoft.Json.Linq.JArray;
+            var items = new List<Newtonsoft.Json.Linq.JObject>();
+            if (arr != null)
+                foreach (Newtonsoft.Json.Linq.JObject t in arr)
+                    if (t["entry_lps"] is Newtonsoft.Json.Linq.JArray e && t["tip_lps"] is Newtonsoft.Json.Linq.JArray p && e.Count == 3 && p.Count == 3) items.Add(t);
+            if (items.Count == 0) { MessageBox.Show("В " + json + " нет целей с entry_lps/tip_lps (координатами пациента): сохраните цели заново на том КТ"); return; }
+
+            var reg = new CtBoneRegistration();
+            foreach (var t in items)
+            {
+                reg.names.Add((string)t["name"] ?? ("цель " + reg.names.Count));
+                reg.entries_src.Add(((Newtonsoft.Json.Linq.JArray)t["entry_lps"]).Select(v => (double)v).ToArray());
+                reg.tips_src.Add(((Newtonsoft.Json.Linq.JArray)t["tip_lps"]).Select(v => (double)v).ToArray());
+            }
+            reg.progress = s => { Console.WriteLine(s); try { BeginInvoke((Action)(() => button_navig_targets_reg.Text = s.Length > 40 ? s.Substring(0, 40) : s)); } catch (Exception) { } };
+            button_navig_targets_reg.Enabled = false;
+            string err = null;
+            await System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    reg.src = CtVolumeHuDicom.FromFolder(folder, out string e1);
+                    if (reg.src == null) { err = e1; return; }
+                    reg.dst = CtVolumeHuDicom.FromSlices(cur, "текущее КТ", out string e2);
+                    if (reg.dst == null) { err = e2; return; }
+                    reg.Run();
+                }
+                catch (Exception ex) { err = ex.Message; }
+            });
+            button_navig_targets_reg.Enabled = true;
+            button_navig_targets_reg.Text = "Цели с КТ до операции...";
+            if (err != null) { Console.WriteLine("Перенос целей: " + err); MessageBox.Show("Перенос целей не получился: " + err); return; }
+
+            // новый файл целей: точки - в координатах текущего КТ; привязку к маркеру (m_marker) убираем -
+            // она относится к рамке на том КТ
+            for (int i = 0; i < items.Count; i++)
+            {
+                var e = reg.Map(i, reg.entries_src[i]); var p = reg.Map(i, reg.tips_src[i]);
+                items[i]["entry_lps"] = new Newtonsoft.Json.Linq.JArray(Math.Round(e[0], 3), Math.Round(e[1], 3), Math.Round(e[2], 3));
+                items[i]["tip_lps"] = new Newtonsoft.Json.Linq.JArray(Math.Round(p[0], 3), Math.Round(p[1], 3), Math.Round(p[2], 3));
+                items[i].Remove("m_marker");
+            }
+            var outRoot = new Newtonsoft.Json.Linq.JObject { ["targets"] = new Newtonsoft.Json.Linq.JArray(items) };
+            var outPath = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(json), System.IO.Path.GetFileNameWithoutExtension(json) + "_совмещ.json");
+            System.IO.File.WriteAllText(outPath, outRoot.ToString());
+
+            if (navig_system.model.orig_model == null) navig_system.model.generate_mesh(false);
+            navig_remove_targets_gl();
+            navig_system.load_targets(outPath, false);
+            navig_rebuild_targets_tree();
+            var rep = reg.Report() + "\nЦели перенесены и сохранены в " + outPath +
+                "\n(«Сохранить цели» запишет их в " + navig_targets_json + ")";
+            Console.WriteLine(rep);
+            MessageBox.Show(rep, "Цели с другого КТ");
         }
 
         /// <summary>убрать из сцены 3d цилиндры текущих целей (перед заменой списка целей)</summary>

@@ -27,6 +27,8 @@ namespace opengl3
         public double[] q_approach_rad, q_target_rad;
         public int turn = -1;
         public double cost_deg;
+        /// <summary>отклонение поворота инструмента вокруг оси от желаемого (ось X инструмента), град; -1 - желаемый не задан</summary>
+        public double orient_deg = -1;
         public string error;
         public bool ok => error == null;
 
@@ -68,8 +70,12 @@ namespace opengl3
         /// </summary>
         /// <param name="pose_check">дополнительная проверка поз подхода и цели (углы, рад): null - подходит, иначе причина
         /// (например, видимость маркеров - RobotPlacementPlanner.MakePoseChecker)</param>
+        /// <param name="M_tool_pref_in_base">желаемая ориентация инструмента в базе (например текущая): поворот вокруг оси
+        /// выбирается так, чтобы ось X инструмента была к ней ближе всего; null - по наименьшему повороту суставов</param>
+        /// <param name="theta_fixed_deg">заданный поворот вокруг оси цели, град; null - перебор</param>
         public static TargetPlan Plan(string name, Matrix<double> M_target_in_base, Matrix<double> M_tool_in_flange,
-            double[] q_ref_deg, double safe_mm, double depth_mm = 0, Func<double[], string> pose_check = null)
+            double[] q_ref_deg, double safe_mm, double depth_mm = 0, Func<double[], string> pose_check = null,
+            Matrix<double> M_tool_pref_in_base = null, double? theta_fixed_deg = null)
         {
             var plan = new TargetPlan { name = name, M_target_in_base = M_target_in_base, safe_mm = safe_mm, depth_mm = depth_mm };
             if (M_target_in_base == null) { plan.error = "нет позы цели в базе робота (регистрация, маркер не виден или нет hand-eye)"; return plan; }
@@ -91,13 +97,29 @@ namespace opengl3
             // грубый перебор: только точка подхода (быстро), затем полная проверка прямой у лучших по стоимости
             var cands = new System.Collections.Generic.List<TargetPlan>();
             string last_err = "нет решения";
+            // ключ выбора: по наименьшему повороту суставов или по близости к желаемой ориентации инструмента
+            Func<TargetPlan, double> key = p =>
+            {
+                if (M_tool_pref_in_base == null) return p.cost_deg;
+                p.orient_deg = OrientDeg(p.M_flange_approach * M_tool_in_flange, M_tool_pref_in_base);
+                return p.orient_deg + 0.05 * p.cost_deg;
+            };
             foreach (var turn in turns)
+            {
+                if (theta_fixed_deg != null)
+                {
+                    var p = TryTheta(plan, theta_fixed_deg.Value, turn, inv_tool, q_ref, false, out string err);
+                    if (p == null) last_err = err; else cands.Add(p);
+                    continue;
+                }
                 for (double th = 0; th < 360; th += ThetaStepDeg)
                 {
                     var p = TryTheta(plan, th, turn, inv_tool, q_ref, false, out string err);
                     if (p == null) last_err = err; else cands.Add(p);
                 }
-            cands.Sort((a, b) => a.cost_deg.CompareTo(b.cost_deg));
+            }
+            foreach (var c in cands) key(c);
+            cands.Sort((a, b) => key(a).CompareTo(key(b)));
             TargetPlan best = null;
             foreach (var c in cands)
             {
@@ -105,7 +127,14 @@ namespace opengl3
                 if (p != null) { best = p; break; }
                 last_err = err;
             }
-            if (best == null) { plan.error = "цель недостижима ни при каком повороте инструмента вокруг оси: " + last_err; return plan; }
+            if (best == null)
+            {
+                plan.error = (theta_fixed_deg != null ? "цель недостижима при заданном повороте " + theta_fixed_deg.Value + " град: "
+                                                       : "цель недостижима ни при каком повороте инструмента вокруг оси: ") + last_err;
+                return plan;
+            }
+            key(best);
+            if (theta_fixed_deg != null) return best;
 
             // уточнение вокруг лучшего угла с шагом 1 градус
             var center = best.theta_deg;
@@ -113,11 +142,24 @@ namespace opengl3
             {
                 if (Math.Abs(th - center) < 1e-9) continue;
                 var quick = TryTheta(plan, th, best.turn, inv_tool, q_ref, false, out string e1);
-                if (quick == null || quick.cost_deg >= best.cost_deg) continue;
+                if (quick == null || key(quick) >= key(best)) continue;
                 var p = TryTheta(plan, th, best.turn, inv_tool, q_ref, true, out string e2, pose_check);
-                if (p != null) best = p;
+                if (p != null) { key(p); best = p; }
             }
             return best;
+        }
+
+        /// <summary>угол между осями X инструмента (желаемую ось X - в плоскость, перпендикулярную оси сверления), град</summary>
+        public static double OrientDeg(Matrix<double> M_tool, Matrix<double> M_pref)
+        {
+            double zx = M_tool[0, 2], zy = M_tool[1, 2], zz = M_tool[2, 2];
+            double px = M_pref[0, 0], py = M_pref[1, 0], pz = M_pref[2, 0];
+            double d = px * zx + py * zy + pz * zz;
+            px -= d * zx; py -= d * zy; pz -= d * zz;
+            double n = Math.Sqrt(px * px + py * py + pz * pz);
+            if (n < 1e-6) return 0;     // желаемая ось X вдоль оси сверления - любой поворот одинаков
+            double c = (M_tool[0, 0] * px + M_tool[1, 0] * py + M_tool[2, 0] * pz) / n;
+            return Math.Acos(Math.Max(-1, Math.Min(1, c))) * 180 / Math.PI;
         }
 
         /// <summary>фланец для заданного угла и смещения вдоль оси цели (offset > 0 - вглубь, < 0 - наружу)</summary>

@@ -176,6 +176,8 @@
     <Compile Include="Camera\NavigTargetPlanner.cs" />
     <Compile Include="Camera\RobotPlacementPlanner.cs" />
     <Compile Include="Camera\DrillToolModel.cs" />
+    <Compile Include="Camera\CtBoneRegistration.cs" />
+    <Compile Include="Camera\CtVolumeHuDicom.cs" />
     <Compile Include="Camera\LaserTcpForm.cs">
       <SubType>Form</SubType>
     </Compile>
